@@ -115,7 +115,7 @@ describe("move_cleaning (#8)", () => {
     expect(await alerts(desk)).toEqual([]);
   });
 
-  it("refuses a start before checkout, into the next check-in, in the past, or once the code went out", async () => {
+  it("refuses a start before checkout, into the next check-in, or in the past", async () => {
     const { desk, clock } = await opened();
     await desk.inbound({ id: "no", from: CLEANER, text: "NO" });
     expect(refused(await desk.moveCleaning({ checkout: "2026-10-18", date: "2026-10-18", time: "09:00" }, PIN_KEY)).error).toContain("can't start before then");
@@ -274,5 +274,152 @@ describe("move_cleaning (#8)", () => {
       const allowed = readFileSync(routine, "utf8").split("## Allowed tools")[1] ?? "";
       expect(allowed).not.toContain("move_cleaning");
     }
+  });
+});
+
+/** Sunday Oct 18 at noon New York: the host says the guests left, and the door code goes out. */
+async function codeOut(desk: LiveDesk, clock: ReturnType<typeof testClock>) {
+  clock.advance(Date.parse("2026-10-18T16:00:00.000Z") - clock.now().getTime());
+  ok(await desk.markGuestsLeft({ confirmed: true }, PIN_KEY));
+}
+
+function at(clock: ReturnType<typeof testClock>, iso: string): void {
+  clock.advance(Date.parse(iso) - clock.now().getTime());
+}
+
+const AFTER_CODE_UPDATE = "Update: the cleaning at 12 Practice Lane, Teaneck, NJ 07666 is now Monday, Oct 19 at 10:00 AM. Don't use the earlier door code. You'll get the door code again at that time. Reply YES to take it, or NO if you can't.";
+
+describe("move_cleaning after the door code went out", () => {
+  it("moves it on the host's yes, tells the cleaner not to use the earlier code, and sends the code again only from the moved start after their YES", async () => {
+    const { desk, sms, clock, root } = await opened();
+    await desk.inbound({ id: "take", from: CLEANER, text: "YES" });
+    await codeOut(desk, clock);
+    const codeTexts = () => sms.sent.filter((text) => text.to === CLEANER && text.body.includes(DOOR_CODE)).length;
+    expect(codeTexts()).toBe(1);
+    expect((ok(await desk.getTurns()).turns as { status: string }[])[0]!.status).toBe("cleared");
+
+    const preview = ok(await desk.moveCleaning({ checkout: "2026-10-18", date: "2026-10-19", time: "10:00" }, PIN_KEY));
+    expect(preview.next).toContain("Their door code already went out. It's your saved door code, so it still opens the door.");
+    expect(preview.texts).toEqual([{ to: "cleaner", body: AFTER_CODE_UPDATE }]);
+    for (const line of [preview.next as string, AFTER_CODE_UPDATE]) expect(line).not.toContain(DOOR_CODE);
+
+    clock.advance(60_000);
+    ok(await move(desk));
+    expect(sms.sent.at(-1)).toMatchObject({ to: CLEANER, body: AFTER_CODE_UPDATE });
+    expect((ok(await desk.getTurns()).turns as { status: string; movedTo?: string }[])[0]).toMatchObject({ status: "offered", movedTo: "Monday, Oct 19 at 10:00 AM" });
+
+    clock.advance(60_000);
+    await desk.inbound({ id: "yes-moved", from: CLEANER, text: "YES" });
+    expect((ok(await desk.getTurns()).turns as { status: string }[])[0]!.status).toBe("confirmed");
+    // Not before the moved start, even on a check.
+    at(clock, "2026-10-19T13:59:00.000Z");
+    await desk.checkNow();
+    expect(codeTexts()).toBe(1);
+    at(clock, "2026-10-19T14:01:00.000Z");
+    await desk.checkNow();
+    await desk.checkNow();
+    expect(codeTexts()).toBe(2);
+    // The visit window reads the moved day, and DONE finishes the moved cleaning as usual.
+    const windows = visitLogFor(root).read().filter((event) => event.type === "visit-window" && event.from.startsWith("2026-10-1"));
+    expect(windows.at(-1)).toMatchObject({ from: MOVED_START, until: "2026-10-20T00:00:00.000Z" });
+    clock.advance(60_000);
+    await desk.inbound({ id: "done", from: CLEANER, text: "DONE" });
+    expect((ok(await desk.getTurns()).turns as { status: string }[])[0]!.status).toBe("done");
+  });
+
+  it("sends no code at the moved start without the cleaner's YES to the new time", async () => {
+    const { desk, sms, clock } = await opened();
+    await desk.inbound({ id: "take", from: CLEANER, text: "YES" });
+    await codeOut(desk, clock);
+    ok(await move(desk));
+    at(clock, "2026-10-19T15:00:00.000Z");
+    await desk.checkNow();
+    await desk.lockClock();
+    expect(sms.sent.filter((text) => text.to === CLEANER && text.body.includes(DOOR_CODE)).length).toBe(1);
+    // Their NO declines it, and still nothing goes.
+    await desk.inbound({ id: "no-moved", from: CLEANER, text: "NO" });
+    await desk.checkNow();
+    expect(sms.sent.filter((text) => text.to === CLEANER && text.body.includes(DOOR_CODE)).length).toBe(1);
+    expect((ok(await desk.getTurns()).turns as { status: string }[])[0]!.status).toBe("declined");
+  });
+
+  it("on connected locks, takes the code that went out off the lock at once and makes a new one only at the cleaner's YES, sent from the moved start", async () => {
+    const { desk, sms, fake, clock } = await opened({ locks: true });
+    await desk.inbound({ id: "take", from: CLEANER, text: "YES" });
+    await codeOut(desk, clock);
+    const before = fake!.liveCodes("dev-front");
+    expect(before.length).toBe(1);
+    const oldCode = before[0]!.code;
+    expect(sms.sent.filter((text) => text.to === CLEANER && text.body.includes(oldCode)).length).toBe(1);
+
+    const preview = ok(await desk.moveCleaning({ checkout: "2026-10-18", date: "2026-10-19", time: "10:00" }, PIN_KEY));
+    expect(preview.next).toContain("Their door code already went out. It comes off the lock as soon as you say yes, and a new one is made only at their YES.");
+    ok(await move(desk));
+    // The move's own step took the old code off: nothing is on the lock until the cleaner's YES.
+    expect(fake!.liveCodes("dev-front")).toEqual([]);
+    await desk.lockClock();
+    expect(fake!.liveCodes("dev-front")).toEqual([]);
+
+    await desk.inbound({ id: "yes-moved", from: CLEANER, text: "YES" });
+    const after = fake!.liveCodes("dev-front");
+    expect(after.length).toBe(1);
+    expect(after[0]!.window).toEqual({ from: MOVED_START, until: "2026-10-20T04:00:00.000Z" });
+    const newCode = after[0]!.code;
+    expect(newCode).not.toBe(oldCode);
+    expect(newCode).not.toBe(DOOR_CODE);
+    expect(sms.sent.some((text) => text.body.includes(newCode))).toBe(false);
+
+    at(clock, "2026-10-19T13:30:00.000Z");
+    await desk.lockClock();
+    expect(sms.sent.some((text) => text.body.includes(newCode))).toBe(false);
+    at(clock, "2026-10-19T14:01:00.000Z");
+    await desk.lockClock();
+    await desk.checkNow();
+    expect(sms.sent.filter((text) => text.to === CLEANER && text.body.includes(newCode)).length).toBe(1);
+    // The old code went out once, and never again.
+    expect(sms.sent.filter((text) => text.body.includes(oldCode)).length).toBe(1);
+  });
+
+  it("can move later the same day, never into the next check-in or the past, and never once the cleaning started", async () => {
+    const { desk, sms, clock } = await opened();
+    await desk.inbound({ id: "take", from: CLEANER, text: "YES" });
+    await codeOut(desk, clock);
+    // Check-in Thursday 4 PM: a start after 1 PM that day leaves less than the 3 hours a turnover needs.
+    expect(refused(await desk.moveCleaning({ checkout: "2026-10-18", date: "2026-10-22", time: "13:30" }, PIN_KEY)).error).toContain("at least 3 hours before that");
+    expect(refused(await desk.moveCleaning({ checkout: "2026-10-18", date: "2026-10-18", time: "11:30" }, PIN_KEY)).error).toContain("has already passed");
+    ok(await move(desk, "2026-10-18", "18:00"));
+    expect(sms.sent.at(-1)!.body).toContain("is now Sunday, Oct 18 at 6:00 PM. Don't use the earlier door code.");
+    await desk.inbound({ id: "yes-moved", from: CLEANER, text: "YES" });
+    at(clock, "2026-10-18T22:01:00.000Z");
+    await desk.checkNow();
+    expect(sms.sent.filter((text) => text.to === CLEANER && text.body.includes(DOOR_CODE)).length).toBe(2);
+    // Once the cleaner starts, it stays where it is.
+    await desk.inbound({ id: "start", from: CLEANER, text: "START" });
+    expect((ok(await desk.getTurns()).turns as { status: string }[])[0]!.status).toBe("in_progress");
+    expect(refused(await desk.moveCleaning({ checkout: "2026-10-18", date: "2026-10-19", time: "10:00" }, PIN_KEY)).error).toContain("under way");
+  });
+
+  it("the morning after checkout (a no-show), still sends the update, and the cleaner's YES that day puts them on it", async () => {
+    const { desk, sms, clock } = await opened();
+    await desk.inbound({ id: "take", from: CLEANER, text: "YES" });
+    await codeOut(desk, clock);
+    at(clock, "2026-10-19T12:00:00.000Z");
+    ok(await move(desk));
+    expect(sms.sent.at(-1)).toMatchObject({ to: CLEANER, body: AFTER_CODE_UPDATE });
+    await desk.inbound({ id: "yes-moved", from: CLEANER, text: "YES" });
+    expect((ok(await desk.getTurns()).turns as { status: string }[])[0]!.status).toBe("confirmed");
+    at(clock, "2026-10-19T14:01:00.000Z");
+    await desk.checkNow();
+    expect(sms.sent.filter((text) => text.to === CLEANER && text.body.includes(DOOR_CODE)).length).toBe(2);
+  });
+
+  it("is still refused while the cleaning is paused", async () => {
+    const { desk, sms, clock } = await opened();
+    await desk.inbound({ id: "take", from: CLEANER, text: "YES" });
+    await codeOut(desk, clock);
+    ok(await approvedOnDesk((confirmation) => desk.holdJob(confirmation ? { confirmation } : {})));
+    const sent = sms.sent.length;
+    expect(refused(await desk.moveCleaning({ checkout: "2026-10-18", date: "2026-10-19", time: "10:00" }, PIN_KEY)).error).toContain("paused");
+    expect(sms.sent.length).toBe(sent);
   });
 });
