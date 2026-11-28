@@ -15,6 +15,17 @@ afterEach(() => {
 });
 
 describe("camera lines in the shared visit log", () => {
+  it("takes Ring's long device ids (a live one is 113 characters), up to the log's 200", () => {
+    const root = mkdtempSync(join(tmpdir(), "cams-shared-"));
+    roots.push(root);
+    const log = sharedCameraLog(root, () => new Date("2026-11-26T15:00:00.000Z"));
+    const line = (id: string, deviceId: string) => ({ type: "camera" as const, id, at: "2026-11-26T14:06:59.000Z", device: "Front Door", deviceId, provider: "ring", kind: "motion" as const });
+    expect(log.append(line("req-long", `ava1.ring.device.${"a".repeat(96)}`))).toBe(true);
+    expect(log.append(line("req-200", "b".repeat(200)))).toBe(true);
+    expect(log.append(line("req-201", "c".repeat(201)))).toBe(false);
+    expect(log.read().map((stored) => stored.id)).toEqual(["req-long", "req-200"]);
+  });
+
   it("appends camera, count and pin lines once each, with no flag needed", () => {
     const root = mkdtempSync(join(tmpdir(), "cams-shared-"));
     roots.push(root);

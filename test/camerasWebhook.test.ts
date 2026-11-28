@@ -43,6 +43,13 @@ describe("ingesting a webhook", () => {
     expect(logs.size).toBe(0);
   });
 
+  it("says a line the log couldn't take was unwritable, not a repeat", () => {
+    const { provider } = setup();
+    const refusing: EventLog = { append: () => false, read: () => [] };
+    const delivery = provider.webhook(event, "acct-1");
+    expect(ingestWebhook({ provider, places, logFor: () => refusing, rawBody: delivery.body, headers: delivery.headers })).toEqual({ status: 200, dropped: { reason: "unwritable" } });
+  });
+
   it("passes on the host removing the app", () => {
     const { provider, logFor } = setup();
     const delivery = provider.webhook({ unlinked: "acct-1" });
@@ -64,6 +71,7 @@ describe("a signed delivery that stores nothing", () => {
   it("gets one log line saying why, without the body, the account or the device", () => {
     expect(droppedLine({ reason: "not picked" })).toBe("A Ring event came for a camera no property picked. Nothing was stored.");
     expect(droppedLine({ reason: "repeat" })).toBe("Ring sent an event again that was already stored.");
+    expect(droppedLine({ reason: "unwritable" })).toBe("A Ring event for a picked camera couldn't be written to the property's event log. Nothing was stored.");
     expect(droppedLine({ reason: "skipped", eventType: "subscription_activated" })).toBe("A Ring event Property Core doesn't use came in (subscription_activated). Nothing was stored.");
     expect(droppedLine({ reason: "skipped" })).toBe("A Ring event Property Core doesn't use came in. Nothing was stored.");
   });
