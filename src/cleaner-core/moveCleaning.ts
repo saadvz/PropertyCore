@@ -12,6 +12,10 @@ import { stayCodeHook } from "./stayCodeHook";
  * engine's moveCleaning. The cleaner must reply YES to the update, as to any offer. Then the usual flow
  * runs for the new day: the reminder, the door code (by the property's release setting, never before the
  * new start), photos, DONE and the pay link. With connected locks the cleaner's own code moves with it.
+ *
+ * A cleaning whose door code already went out can move too, until the cleaner starts it: the cleaner is
+ * told not to use that code, on connected locks it comes off the lock at once, and a new one is made only
+ * at their YES and goes out at the moved start. Without connected locks the saved code goes again then.
  */
 
 export const MOVE_CLEANING_ACTION = "cleaner-move-cleaning";
@@ -25,6 +29,8 @@ export interface MoveCleaningDesk {
   propertyLabel(): string | undefined;
   /** The cleaner's saved name, or undefined. */
   cleanerName(): string | undefined;
+  /** True when the property's doors are connected locks, so each cleaning gets its own code. */
+  connectedLocks(): boolean;
   /** What the host is told about the cleaner's reply: "I'll post here…" only when a wake-up can reach the chat. */
   replyPromise(who: string): string;
   issueApproval(target: string, fingerprint: string, next: string): { code: string; question: string; expiresInMinutes?: number };
@@ -54,7 +60,8 @@ export async function moveCleaning(desk: MoveCleaningDesk, input: { checkout?: s
   if (refusal) return { ok: false, error: refusalLine(refusal, { job, whoLower, say, wanted: say(date, time) }) };
   const address = desk.address() ?? "the property";
   const when = say(date, time);
-  const body = movedCleaningBody(address, when);
+  const codeOut = job.status === "cleared";
+  const body = movedCleaningBody(address, when, codeOut || Boolean(job.movedAfterCode));
   const declined = job.status === "declined";
   const fingerprint = createHash("sha256")
     .update(`move-cleaning|${job.id}|${checkout}|${date}|${time}|${job.status}|${job.movedTo?.round ?? 0}|${job.checkoutTime ?? ""}|${job.nextCheckInTime ?? ""}`)
@@ -64,7 +71,12 @@ export async function moveCleaning(desk: MoveCleaningDesk, input: { checkout?: s
     const label = desk.propertyLabel();
     const from = job.movedTo ? `${job.movedTo.day} at ${job.movedTo.time}` : `checkout, ${say(checkout, "12:00").day}${job.checkoutTime ? ` at ${job.checkoutTime}` : ""}`;
     const back = declined ? ` ${who} said no to it before, so this asks them again.` : "";
-    const next = `${label ? `At ${label}, the` : "The"} cleaning moves from ${from} to ${when.day} at ${when.time}.${back} ${who} gets this text: "${body}" Only their YES puts them on it. Then they get the usual reminder, door code (not before ${when.time} on ${when.day}), and pay link for the new day. Reply yes to allow it.`;
+    const code = !codeOut
+      ? ""
+      : desk.connectedLocks()
+        ? ` Their door code already went out. It comes off the lock as soon as you say yes, and a new one is made only at their YES.`
+        : ` Their door code already went out. It's your saved door code, so it still opens the door. They're told not to use it before the new time, and they get it again then.`;
+    const next = `${label ? `At ${label}, the` : "The"} cleaning moves from ${from} to ${when.day} at ${when.time}.${back}${code} ${who} gets this text: "${body}" Only their YES puts them on it. Then they get the usual reminder, door code (not before ${when.time} on ${when.day}), and pay link for the new day. Reply yes to allow it.`;
     return { ok: true, result: { next, texts: [{ to: "cleaner", body }], confirmation: desk.issueApproval(job.id, fingerprint, next) } };
   }
   if (!desk.redeem(code, job.id, fingerprint)) return { ok: false, error: "That approval has expired or doesn't match. Ask the host again." };
@@ -90,8 +102,6 @@ function refusalLine(
       return `No cleaning checks out on ${job.checkoutDate}, so nothing changed. Check the date with the host.`;
     case "closed":
       return "That cleaning is called off, under way, or done, so I left it as it was.";
-    case "code-sent":
-      return `The door code already went out for that cleaning, so I left it as it was. Tell the host to arrange the change with ${whoLower} themselves.`;
     case "not-offered":
       return `That cleaning hasn't been offered to ${whoLower} yet, so there's nothing to move. Its offer goes out as usual once its times are set.`;
     case "no-cleaner":
