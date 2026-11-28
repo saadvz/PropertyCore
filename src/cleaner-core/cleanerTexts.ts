@@ -150,8 +150,10 @@ export function reminderBody(address: string, when: { day: string; time: string 
  * A cleaning the host moved to another day or time between checkout and the next check-in
  * (move_cleaning). It asks for YES again, as an offer does: only the cleaner's YES puts them on it.
  */
-export function movedCleaningBody(address: string, when: { day: string; time: string }): string {
-  return `Update: the cleaning at ${address} is now ${when.day} at ${when.time}. Reply YES to take it, or NO if you can't.`;
+export function movedCleaningBody(address: string, when: { day: string; time: string }, afterCode = false): string {
+  // After the door code went out, the cleaner is told not to use it: a code comes again at the new time.
+  const code = afterCode ? " Don't use the earlier door code. You'll get the door code again at that time." : "";
+  return `Update: the cleaning at ${address} is now ${when.day} at ${when.time}.${code} Reply YES to take it, or NO if you can't.`;
 }
 
 /** The scheduled reminder. It names the checkout and asks the cleaner when they plan to arrive. */
