@@ -4,6 +4,7 @@ import type { Tenant } from "../cleaner-core/hosted/registry";
 import type { HostedCleaner, HostedRequest } from "../cleaner-core/hosted/router";
 import { CameraLinks, cameraTokenKey, maskEmail, maskLabel, readCameras, sealedTokenStore, shownWord, WaitingTokens, writeCameras, type AgreedLink, type CameraPlace, type WaitingAccount } from "../cameras/accounts";
 import { CameraProviderError, type AccountRef, type CameraProvider, type Tokens } from "../cameras/adapter";
+import { backfill } from "../cameras/backfill";
 import { CameraCounting } from "../cameras/count";
 import { exportRows, toCsv } from "../cameras/countTest";
 import type { Counter } from "../cameras/counter";
@@ -47,6 +48,7 @@ export function setCameraProviderForTests(provider: CameraProvider | undefined, 
   links = undefined;
   waiting = undefined;
   countings.clear();
+  filledAt.clear();
 }
 
 let links: CameraLinks | undefined;
@@ -264,6 +266,7 @@ function markOf(r: HostedRequest): string | undefined {
 export function droppedLine(dropped: Dropped): string {
   if (dropped.reason === "not picked") return "A Ring event came for a camera no property picked. Nothing was stored.";
   if (dropped.reason === "repeat") return "Ring sent an event again that was already stored.";
+  if (dropped.reason === "unwritable") return "A Ring event for a picked camera couldn't be written to the property's event log. Nothing was stored.";
   return `A Ring event Property Core doesn't use came in${dropped.eventType ? ` (${dropped.eventType})` : ""}. Nothing was stored.`;
 }
 
@@ -447,6 +450,24 @@ function countingFor(h: HostedCleaner, tenant: Tenant, property: Property): Came
 }
 
 let round = false;
+/** When each property's history was last read for the gap fill, at most once an hour. */
+const filledAt = new Map<string, number>();
+export const FILL_EVERY_MS = 60 * 60_000;
+
+/** The gap fill for one property (#239): events Ring has that no webhook stored, from Ring's event history. */
+async function fillGaps(h: HostedCleaner, tenant: Tenant, property: Property, cameras: CameraPlace["cameras"]): Promise<void> {
+  const provider = providerFor(h);
+  const ref = account(h, tenant.id);
+  if (!provider || !ref?.tokens.get() || !cameras.length) return;
+  const key = `${tenant.id}/${property.id}`;
+  const now = h.now().getTime();
+  if (now - (filledAt.get(key) ?? 0) < FILL_EVERY_MS) return;
+  filledAt.set(key, now);
+  const root = propertyFolder(h.dataRoot, tenant.id, property);
+  const run = await backfill({ provider, account: ref, log: sharedCameraLog(root, () => h.now()), cameras, now: () => h.now() });
+  if (run.stored) h.log(`Ring's event history filled in ${run.stored} camera event${run.stored === 1 ? "" : "s"} no webhook had stored.`);
+  if (run.failed) h.log("Ring's event history couldn't be read for a camera this round.");
+}
 
 /**
  * The cameras' clock, on the same tick as Fixer Core's: count what's waiting. Camera offline and back-online notes
@@ -461,6 +482,7 @@ export async function tickAllCameras(h: HostedCleaner): Promise<void> {
       const found = placeOf(h, place.tenantId, place.propertyId);
       if (!found) continue;
       try {
+        await fillGaps(h, found.tenant, found.property, place.cameras);
         await countingFor(h, found.tenant, found.property)?.run();
       } catch {
         h.log(`The cameras couldn't run ${place.tenantId}/${place.propertyId}'s clock this round.`);
