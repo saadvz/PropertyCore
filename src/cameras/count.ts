@@ -1,4 +1,4 @@
-import type { AccountRef, CameraProvider } from "./adapter";
+import { CameraProviderError, type AccountRef, type CameraProvider } from "./adapter";
 import type { Counter } from "./counter";
 import { isCameraEvent, isCountLine, type CameraEventLine, type EventLog, type StoredLine } from "./lines";
 
@@ -13,6 +13,8 @@ import { isCameraEvent, isCountLine, type CameraEventLine, type EventLog, type S
 const NOT_COUNTED = new Set(["package_delivery"]);
 export const NIGHT_CAP = 60;
 const TRIES = 3;
+/** A failed still is tried again no sooner than this, so a passing fault at the provider doesn't spend all its tries in a few minutes. */
+export const RETRY_AFTER_MS = 30 * 60_000;
 
 export function countable(line: CameraEventLine): boolean {
   return line.kind === "motion" && !(line.label && NOT_COUNTED.has(line.label));
@@ -32,25 +34,33 @@ export interface CountingDeps {
   cap?: number;
   /** A night's cap for an event's time, when it differs from `cap` (the counting week's is higher). */
   capAt?(at: string): number | undefined;
+  /** The clock, for spacing out tries. Without it, a failed event is tried again on the next pass. */
+  now?(): Date;
 }
 
 export interface CountingRun {
   counted: number;
   failed: number;
-  /** Events past the night's cap, left for the next pass. */
+  /** Events past the night's cap, or left when the provider asked us to slow down, for the next pass. */
   waiting: number;
+  /** Why stills failed this pass, by the provider's own message (never a link, token or image), with how many. */
+  failures?: Record<string, number>;
 }
 
 export class CameraCounting {
   /** Failed tries per event, in memory: a restart gives each event its tries again. */
   private readonly tries = new Map<string, number>();
+  /** When a failed event may be tried again. */
+  private readonly retryAt = new Map<string, number>();
   constructor(private readonly deps: CountingDeps) {}
 
   /** Events that still want a count: countable, in a stay, not yet counted, not out of tries. */
   pending(lines: StoredLine[] = this.deps.log.read()): CameraEventLine[] {
     // Counted by this counter: a second counter (for the counting test) counts the same events on its own.
     const counted = new Set(lines.filter(isCountLine).filter((line) => line.counter === this.deps.counter.name).map((line) => line.event));
-    return lines.filter(isCameraEvent).filter((line) => countable(line) && !counted.has(line.id) && (this.tries.get(line.id) ?? 0) < TRIES && this.deps.inStay(line.at));
+    const now = this.deps.now?.().getTime();
+    const due = (id: string) => now === undefined || (this.retryAt.get(id) ?? 0) <= now;
+    return lines.filter(isCameraEvent).filter((line) => countable(line) && !counted.has(line.id) && (this.tries.get(line.id) ?? 0) < TRIES && due(line.id) && this.deps.inStay(line.at));
   }
 
   private chain: Promise<unknown> = Promise.resolve();
@@ -72,7 +82,8 @@ export class CameraCounting {
       if (night) used.set(night, (used.get(night) ?? 0) + 1);
     }
     const result: CountingRun = { counted: 0, failed: 0, waiting: 0 };
-    for (const line of this.pending(lines)) {
+    const pending = this.pending(lines);
+    for (const [index, line] of pending.entries()) {
       const night = this.deps.nightOf(line.at);
       if ((used.get(night) ?? 0) >= cap(line.at)) {
         result.waiting += 1;
@@ -84,8 +95,16 @@ export class CameraCounting {
         this.deps.log.append({ type: "camera-count", id: `count:${line.id}:${this.deps.counter.name}`, at: line.at, event: line.id, counter: this.deps.counter.name, ...counts });
         used.set(night, (used.get(night) ?? 0) + 1);
         result.counted += 1;
-      } catch {
+      } catch (error) {
+        const message = error instanceof CameraProviderError ? error.message : "The still couldn't be counted.";
+        result.failures = { ...result.failures, [message]: (result.failures?.[message] ?? 0) + 1 };
+        // Asked to slow down: no try is spent, and the rest wait for the next pass.
+        if (error instanceof CameraProviderError && error.reason === "rate-limited") {
+          result.waiting += pending.length - index;
+          break;
+        }
         this.tries.set(line.id, (this.tries.get(line.id) ?? 0) + 1);
+        if (this.deps.now) this.retryAt.set(line.id, this.deps.now().getTime() + RETRY_AFTER_MS);
         result.failed += 1;
       }
     }
