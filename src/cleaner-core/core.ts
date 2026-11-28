@@ -86,7 +86,7 @@ export interface CleanerText {
 }
 
 /** Why move_cleaning left a cleaning where it was. */
-export type MoveRefusal = "unknown" | "closed" | "code-sent" | "not-offered" | "no-cleaner" | "held" | "before-checkout" | "into-check-in" | "too-far" | "past" | "same";
+export type MoveRefusal = "unknown" | "closed" | "not-offered" | "no-cleaner" | "held" | "before-checkout" | "into-check-in" | "too-far" | "past" | "same";
 
 /** A moved cleaning starts at least this long before the next check-in: the time a turnover needs. */
 export const MOVE_CHECK_IN_LEAD_MS = 3 * 60 * 60_000;
@@ -124,6 +124,8 @@ export interface JobView {
   nextCheckInAt: string | null;
   /** A moved cleaning's start (move_cleaning): its day, its clock time, and the instant. Absent when not moved. */
   movedTo?: { date: string; day: string; time: string; at: string; round: number };
+  /** The host moved it after its door code went out (move_cleaning): each update tells the cleaner not to use that code. */
+  movedAfterCode?: true;
   version: number;
   hostCheckoutVersion: number;
   hostCheckInVersion: number;
@@ -521,8 +523,10 @@ export interface CleanerCore {
    * Moves one cleaning to another start between its checkout and the next check-in, on the host's yes
    * (move_cleaning), and puts the cleaner back on it after a decline. The cleaner gets an update text
    * and must reply YES, as for any offer. Refused before checkout, into the next check-in, in the past,
-   * for a cleaning called off, under way or done, once its door code went out, without an opted-in
-   * cleaner, and while the cleaning is paused. Never sends a code.
+   * for a cleaning called off, under way or done, without an opted-in cleaner, and while the cleaning is
+   * paused. A cleaning whose door code already went out can move too: that code's round ends, so on
+   * connected locks it comes off the lock, and a new one is made at the cleaner's YES and goes out at the
+   * moved start. Never sends a code.
    */
   moveCleaning(input: { jobId: string; date: string; minutes: number }): Promise<{ applied: boolean; reason?: MoveRefusal; sent: CleanerText[] }>;
   /** Why a move of this cleaning to this start would be refused, or undefined when it would be taken. Changes nothing. */
@@ -786,6 +790,8 @@ interface Job {
   cleanOn?: { date: string; minutes: number };
   /** Bumped by each move, and when a move stops fitting, so the cleaner is asked again and must say YES again. */
   moveRound?: number;
+  /** The host moved this cleaning after its door code went out: the update tells the cleaner not to use that code. */
+  movedAfterCode?: boolean;
   /**
    * Photos the cleaner sent during the cleaning, counted when they arrive, so a failed download
    * never keeps DONE waiting.
@@ -1583,9 +1589,9 @@ class Engine implements CleanerCore {
     const job = this.jobsState.find((item) => item.id === input.jobId);
     if (!job) return "unknown";
     if (job.canceled || job.done || job.started) return "closed";
-    if (this.pinDelivered(job)) return "code-sent";
+    // A cleaning whose code went out ("cleared") can still move until the cleaner starts it.
     const status = this.derive(job);
-    if (status === "cleared" || status === "in_progress") return "closed";
+    if (status === "in_progress") return "closed";
     // The cleaner heard about this cleaning: it was offered, taken, or declined.
     if (!job.announced || !this.latestFact(job.id, "checkout")) return "not-offered";
     if (this.problemHold) return "held";
@@ -1600,6 +1606,15 @@ class Engine implements CleanerCore {
     const reason = this.moveCheck(input);
     if (reason) return { applied: false, reason, sent: [] };
     const job = this.jobsState.find((item) => item.id === input.jobId)!;
+    if (this.pinDelivered(job)) {
+      // The code already went out. Its round ends: on connected locks the lock sync takes it off now (the
+      // cleaning is offered again), and only the cleaner's YES makes a new one, which goes out at the moved
+      // start. The guests are still gone, so the clearance stays. Nothing from the old day counts as started.
+      job.releaseRound = (job.releaseRound ?? 0) + 1;
+      job.movedAfterCode = true;
+      delete job.startedAt;
+      delete job.arrivalAt;
+    }
     // The host's yes puts the cleaner back on a declined cleaning: the update asks them again.
     job.declined = false;
     job.cleanOn = { date: input.date, minutes: input.minutes };
@@ -2343,7 +2358,7 @@ class Engine implements CleanerCore {
     if (this.progressJob()) return "in-progress";
     // The next cleaning, not a past one nobody timed or took. An earlier finished cleaning never hides it.
     const open = this.ordered().filter((item) => !item.done && !item.canceled && !item.declined);
-    const next = open.find((item) => !this.beforeToday(item.checkoutDate)) ?? open[0];
+    const next = open.find((item) => !this.beforeToday(this.cleaningDay(item))) ?? open[0];
     const status = next ? this.derive(next) : undefined;
     if (status === "offered") return "needs-yes";
     if (status === "confirmed" || status === "awaiting_departure") return "waiting-for-guests";
@@ -2593,6 +2608,8 @@ class Engine implements CleanerCore {
 
   private async deliverPin(job: Job): Promise<CleanerText[]> {
     if (!this.pin || !this.cleanerPhone || this.optedOut || this.stale(job) || job.canceled || job.declined) return [];
+    // Only the cleaner's YES to this cleaning, at its current time and move round, lets its code go.
+    if (!this.confirmSent(job)) return [];
     // A moved cleaning's code never goes before its moved start. The next check after it sends it.
     if (this.beforeMovedStart(job)) return [];
     const key = this.pinKey(job);
@@ -2860,8 +2877,9 @@ class Engine implements CleanerCore {
       const status = this.derive(job);
       if (status === "confirmed" || status === "awaiting_departure" || status === "cleared" || status === "in_progress" || status === "done") continue;
       // A cleaning whose checkout day has passed gets no new offer or update, and must not hold back the
-      // offers after it (a real host's later offers waited behind one with no times, 24 Nov).
-      if (this.beforeToday(job.checkoutDate)) continue;
+      // offers after it (a real host's later offers waited behind one with no times, 24 Nov). A moved
+      // cleaning counts from its moved day, so its update still goes after its checkout day passed.
+      if (this.beforeToday(this.cleaningDay(job))) continue;
       const draft = this.noticeFor(job);
       if (!draft) return [];
       if ((draft.kind === "offer" || draft.kind === "corrected" || draft.kind === "held") && this.sourceFeedStale()) {
@@ -2975,7 +2993,7 @@ class Engine implements CleanerCore {
         jobId: job.id,
         to,
         kind: "corrected",
-        body: movedCleaningBody(this.options.property.address, this.clock(start.date, start.minutes)),
+        body: movedCleaningBody(this.options.property.address, this.clock(start.date, start.minutes), Boolean(job.movedAfterCode)),
         afterSend: () => {
           job.announced = this.currentAnnouncement(job);
         },
@@ -3768,7 +3786,12 @@ class Engine implements CleanerCore {
       const status = this.derive(job);
       return status === "discovered" || status === "awaiting_checkin" || status === "host_confirmed" || status === "offered";
     });
-    return open.find((job) => !this.beforeToday(job.checkoutDate)) ?? open[0];
+    return open.find((job) => !this.beforeToday(this.cleaningDay(job))) ?? open[0];
+  }
+
+  /** The day a cleaning happens: its moved day (move_cleaning), else its checkout day. */
+  private cleaningDay(job: Job): string {
+    return job.cleanOn?.date ?? job.checkoutDate;
   }
 
   private derive(job: Job): JobStatus {
@@ -3785,6 +3808,8 @@ class Engine implements CleanerCore {
     if (!job.announced) return "host_confirmed";
     if (this.confirmSent(job) && !this.stale(job)) {
       if (this.pinDelivered(job)) return "cleared";
+      // A moved cleaning the host already cleared isn't waiting on the guests: its code waits for the moved start.
+      if (job.cleanOn && this.pinKey(job)) return "confirmed";
       if (this.pin && this.checkoutReached(job)) return "awaiting_departure";
       return "confirmed";
     }
@@ -3823,6 +3848,7 @@ class Engine implements CleanerCore {
             },
           }
         : {}),
+      ...(job.movedAfterCode ? { movedAfterCode: true as const } : {}),
       version: job.version,
       hostCheckoutVersion: checkout?.version ?? 0,
       hostCheckInVersion: checkin?.version ?? 0,
