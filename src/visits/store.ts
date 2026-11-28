@@ -33,8 +33,8 @@ export function redactDigitRuns(text: string): string {
 const isTime = (value: unknown): value is string => typeof value === "string" && value.length <= 40 && Number.isFinite(Date.parse(value));
 const isId = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= MAX_ID;
 const cleanName = (value: string): string => redactDigitRuns(value).trim().slice(0, MAX_NAME);
-/** A provider's opaque device id. It is kept as given (often long digits) because snapshot and clip calls need it. */
-const isDeviceId = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9_.:-]{1,100}$/.test(value);
+/** A provider's opaque device id. It is kept as given (often long digits) because snapshot and clip calls need it. Ring's run past 100 characters. */
+const isDeviceId = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9_.:-]{1,200}$/.test(value);
 
 /** The event as it may be written: checked, with names and bodies cleaned. Undefined when it can't be written. */
 export function cleanEvent(event: VisitEvent, redact: (text: string) => string = (text) => text): VisitEvent | undefined {

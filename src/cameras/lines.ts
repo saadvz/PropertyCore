@@ -80,8 +80,11 @@ const isTime = (value: unknown): value is string => typeof value === "string" &&
 const name = (value: unknown): string | undefined => (typeof value === "string" && value.trim() ? redactDigitRuns(value).trim().slice(0, MAX_NAME) : undefined);
 const whole = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= MAX_COUNT;
 const EVIDENCE_FILE = /^evidence\/[A-Za-z0-9._-]{1,120}$/;
-/** The same checks as the shared visit log's (#237), so a line this accepts is one it accepts. */
-const DEVICE_ID = /^[A-Za-z0-9_.:-]{1,100}$/;
+/**
+ * The same checks as the shared visit log's (#237), so a line this accepts is one it accepts. Ring's device ids run
+ * past 100 characters (a live one is 113), so the cap is the log's id cap, 200.
+ */
+const DEVICE_ID = /^[A-Za-z0-9_.:-]{1,200}$/;
 const COUNTER = /^[a-z0-9.-]{1,40}$/;
 
 /** The line as it may be written: checked, with only its own fields, names cleaned. Undefined when it can't be written. */

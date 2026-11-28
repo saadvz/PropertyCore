@@ -186,6 +186,32 @@ describe("cameras on the shared service", () => {
     expect(provider.calls.filter((call) => call.call === "clip")).toHaveLength(1);
   });
 
+  it("fills in from Ring's history what no webhook stored, at most once an hour, and counts it in the counting week", SLOW, async () => {
+    const { provider, counter } = withFake();
+    const clock = { now: new Date("2026-11-25T23:30:00.000Z") };
+    const { m, token, property, root } = await account(["cameras"], clock);
+    await connect(m, token, property.id, provider);
+    await m.toolAt(PATH, token, "pick_cameras", { property: property.id, cameras: [{ deviceId: "dev-aaa", outdoor: true }] });
+    expect((await m.toolAt(PATH, token, "counting_week", { property: property.id, action: "start", hostAgreed: true })).isError).toBe(false);
+    provider.events.push({ id: "h-1", at: "2026-11-26T15:06:59.000Z", deviceId: "dev-aaa", kind: "motion" });
+    clock.now = new Date("2026-11-26T16:00:00.000Z");
+    await tickAllCameras(m.hosted());
+    const log = readFileSync(join(root, "visit-events", "2026-11.jsonl"), "utf8");
+    expect(log).toContain('"id":"h-1"');
+    expect(log).toContain('"type":"camera-count"');
+    expect(counter.seen).toBe(1);
+    expect(log).not.toMatch(/fake-access|https?:/);
+
+    provider.events.push({ id: "h-2", at: "2026-11-26T15:30:00.000Z", deviceId: "dev-aaa", kind: "motion" });
+    clock.now = new Date("2026-11-26T16:30:00.000Z");
+    await tickAllCameras(m.hosted());
+    expect(provider.calls.filter((call) => call.call === "history")).toHaveLength(1);
+    clock.now = new Date("2026-11-26T17:01:00.000Z");
+    await tickAllCameras(m.hosted());
+    expect(provider.calls.filter((call) => call.call === "history")).toHaveLength(2);
+    expect(readFileSync(join(root, "visit-events", "2026-11.jsonl"), "utf8")).toContain('"id":"h-2"');
+  });
+
   it("a camera offline for 30 minutes is one note for the host, and one when it's back; with no Cleaner Core or Fixer Core it waits for list_cameras", SLOW, async () => {
     const { provider } = withFake();
     const clock = { now: new Date("2026-11-21T19:00:00.000Z") };

@@ -23,7 +23,7 @@ export type IngestResult =
   | { status: 200; stored?: { tenantId: string; propertyId: string; line: CameraEventLine }; unlinked?: string; dropped?: Dropped };
 
 /** Why a signed delivery stored nothing, for one log line without its body (#239). */
-export type Dropped = { reason: "skipped"; eventType?: string } | { reason: "not picked" } | { reason: "repeat" };
+export type Dropped = { reason: "skipped"; eventType?: string } | { reason: "not picked" } | { reason: "repeat" } | { reason: "unwritable" };
 
 export function ingestWebhook(input: IngestInput): IngestResult {
   const parsed = input.provider.parseWebhook(input.rawBody, input.headers);
@@ -42,6 +42,11 @@ export function ingestWebhook(input: IngestInput): IngestResult {
     kind: parsed.event.kind,
     ...(parsed.event.label ? { label: parsed.event.label } : {}),
   };
-  if (!input.logFor(route.tenantId, route.propertyId).append(line)) return { status: 200, dropped: { reason: "repeat" } };
+  const log = input.logFor(route.tenantId, route.propertyId);
+  if (!log.append(line)) {
+    // The log says no both to a repeat and to a line it can't take, and only a repeat is already there.
+    const repeat = log.read().some((stored) => stored.id === line.id);
+    return { status: 200, dropped: { reason: repeat ? "repeat" : "unwritable" } };
+  }
   return { status: 200, stored: { tenantId: route.tenantId, propertyId: route.propertyId, line } };
 }

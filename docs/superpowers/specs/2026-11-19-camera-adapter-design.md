@@ -490,9 +490,17 @@ and fake counter; nothing has talked to Ring.
 - **Webhook routing** is by device id to the property that picked it; the
   Ring account id isn't stored. A Ring "app removed" webhook is logged; the
   next call then says Ring needs connecting again.
-- **History fill** (`history` in `ring.ts`) is built but not on the clock yet:
-  Ring's history gives no labels, so filled events would be counted as plain
-  motion. Turn it on once a live test shows how often webhooks are missed.
+- **History fill** (`src/cameras/backfill.ts`) runs on the clock since 28 Nov:
+  the first live counting week stored nothing for three days, because Ring's
+  device ids are 113 characters and the event log took at most 100 (the cap is
+  now 200). At most once an hour per property, each picked camera's history
+  since its last stored event (or its pick) is stored as camera lines. The last
+  10 minutes are left to the webhook, and an event at the same camera, kind and
+  time (within 5 s) as a stored line isn't stored again under the history's id.
+  Ring's history gives no labels, so a filled event is counted as plain motion.
+- **Dropped webhooks are logged** with their reason and without their body: a
+  type we don't use, a camera nobody picked, a repeat, or a line the event log
+  couldn't take.
 - **Notes:** an offline note goes through Cleaner Core's host note when
   cleaning runs at the property; otherwise it waits for `list_cameras`. No new
   alerts-routine event type was added.
