@@ -2887,6 +2887,13 @@ export class LiveDesk {
           address: () => this.place.address,
           propertyLabel: () => this.place.nickname ?? this.place.address,
           cleanerName: () => this.file.cleanerName,
+          connectedLocks: () => {
+            try {
+              return this.door().connected();
+            } catch {
+              return false;
+            }
+          },
           replyPromise: (who) => this.replyPromise(who),
           issueApproval: (target, fingerprint, next) => this.approvals.issue(MOVE_CLEANING_ACTION, target, fingerprint, next),
           redeem: (code, target, fingerprint) => this.redeemed(this.approvals, code, MOVE_CLEANING_ACTION, target, fingerprint),
