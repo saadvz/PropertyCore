@@ -160,6 +160,7 @@ const TEST_TURN_OFFERED = "Test turnover saved. The cleaning offer went out.";
 const UPLOAD_GONE = "This upload link isn't valid anymore. Call save_alert_routine with no arguments for a new one.";
 const GOOGLE_UNREAD = "I couldn't read those Google Calendar events. Read Google Calendar again and pass its events.";
 const NO_OPEN_CLEANING = "There's no open cleaning to save an arrival time for.";
+const NO_TIMES_TARGET = "There's no cleaning waiting for times. A cleaning whose door code already went out keeps its times.";
 /** How long a new booking waits for the host's times, at least, before its offer day uses the usual times. */
 const USUAL_TIMES_GRACE_MS = 2 * 60 * 60 * 1000;
 
@@ -715,13 +716,13 @@ function movedCodeLine(name: string | undefined, moved: { day: string; time: str
 const CLOSED_STATUSES = new Set(["canceled", "declined", "in_progress", "done"]);
 
 /**
- * The job confirm_times would time: the first one that is not called off, declined, started, or done.
- * A finished cleaning is never timed again, so a later booking is the one asked about.
+ * The job confirm_times would time, as the engine picks it: the first upcoming one that is not called
+ * off, declined, started, or done, and whose door code hasn't gone out (#323). A finished cleaning is
+ * never timed again, so a later booking is the one asked about.
  */
-function timesTarget(engine: CleanerCore, today?: string): JobView | undefined {
-  // The first open one whose checkout day hasn't passed, as the engine times it; with none upcoming, the first open one.
-  const open = engine.jobs().filter((job) => !CLOSED_STATUSES.has(job.status));
-  return open.find((job) => !today || job.checkoutDate >= today) ?? open[0];
+function timesTarget(engine: CleanerCore): JobView | undefined {
+  const id = engine.timesTargetId();
+  return id ? engine.jobs().find((job) => job.id === id) : undefined;
 }
 
 export class LiveDesk {
@@ -2172,7 +2173,7 @@ export class LiveDesk {
    */
   private newBookingAlert(engine: CleanerCore): { id: string; body: string }[] {
     if (!this.groupOn() || !this.place.address || !this.place.timeZone) return [];
-    const job = timesTarget(engine, this.today());
+    const job = timesTarget(engine);
     if (!job || job.status !== "discovered" || job.checkoutTime || (this.file.timedJobs ?? []).includes(job.id)) return [];
     const day = this.checkoutDay(job.checkoutDate);
     const body = engine.newBookingAsk(job.id) ?? `New booking at ${this.place.address}, checking out ${day}. What are the checkout time and the next check-in time?`;
@@ -2511,7 +2512,8 @@ export class LiveDesk {
     const engine = this.engine;
     const times = { checkout: minutesOfDay(checkout), checkIn: minutesOfDay(checkIn) };
     if (input.all === true) return this.confirmAllTimes(engine, times);
-    const target = timesTarget(engine, this.today());
+    const target = timesTarget(engine);
+    if (!target) return this.fail(NO_TIMES_TARGET);
     const sentBefore = new Set(engine.outbox().filter((item) => item.status === "sent").map((item) => item.id));
     // A check-in the host already set stays, as the tool description says.
     await engine.setHostTimes({ ...times, keepCheckIn: true });
@@ -2523,19 +2525,31 @@ export class LiveDesk {
     await engine.releaseCleanerTexts();
     const sent = this.cleanerSent(engine, sentBefore);
     const held = this.armUpdate(engine);
-    return this.reply({
-      next:
-        sent === "opt-in"
-          ? `Times saved. The cleaner got one text asking them to reply YES. Nothing else goes to them until they do. ${this.replyPromise("the cleaner")}`
-          : sent === "offer"
-            ? `Times saved. I sent the cleaner the cleaning offer. They reply YES to take it. ${this.replyPromise("the cleaner")}`
-            : sent === "corrected"
-              ? `Times saved. I sent the cleaner the new time. ${this.replyPromise("the cleaner")}`
-              : held
-                ? UPDATE_HELD
-                : "Times saved. Nothing was sent.",
-      turns: this.turns(),
-    });
+    const next =
+      sent === "opt-in"
+        ? `Times saved. The cleaner got one text asking them to reply YES. Nothing else goes to them until they do. ${this.replyPromise("the cleaner")}`
+        : sent === "offer"
+          ? `Times saved. I sent the cleaner the cleaning offer. They reply YES to take it. ${this.replyPromise("the cleaner")}`
+          : sent === "corrected"
+            ? `Times saved. I sent the cleaner the new time. ${this.replyPromise("the cleaner")}`
+            : held
+              ? UPDATE_HELD
+              : "Times saved. Nothing was sent.";
+    return this.reply({ next: `${this.sameDayNote(engine, job)}${next}`, turns: this.turns() });
+  }
+
+  /**
+   * With two cleanings checking out the same day, which one the times went to (#323), before the
+   * usual reply. Empty when the cleaning is alone on its day.
+   */
+  private sameDayNote(engine: CleanerCore, job: JobView): string {
+    const others = engine.jobs().filter((other) => other.id !== job.id && other.checkoutDate === job.checkoutDate && other.status !== "canceled" && other.status !== "declined");
+    if (others.length === 0) return "";
+    const which = job.checkInDate ? `the stay that checked in ${this.checkoutDay(job.checkInDate)}` : "the one that still needed times";
+    const first = `Two cleanings check out ${this.checkoutDay(job.checkoutDate)}. These times went to ${which}.`;
+    if (others.some((other) => other.setAside)) return `${first} The other one's door code already went out and the cleaner never texted DONE, so it's set aside: the next "guests have left", START and DONE are for this one. `;
+    if (others.some((other) => other.status === "discovered" || other.status === "awaiting_checkin")) return `${first} The other one still needs its times. `;
+    return `${first} `;
   }
 
   /**
@@ -4256,6 +4270,8 @@ export class LiveDesk {
       // A cleaning the host moved (move_cleaning) starts here instead of at checkout.
       ...(job.movedTo ? { movedTo: `${job.movedTo.day} at ${job.movedTo.time}` } : {}),
       status: job.status,
+      // Its code went out with no DONE, and a newer cleaning took its place (#323).
+      ...(job.setAside ? { setAside: true } : {}),
       ...(this.held ? { held: true } : {}),
     }));
   }
