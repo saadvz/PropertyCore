@@ -1,11 +1,12 @@
 import { zonedParts } from "../core/timezone";
-import { alertText } from "./alert";
+import { alertText, uncountedText } from "./alert";
 import type { MediaRef, StayEvent } from "./events";
 import { CHECK_KINDS, needed, type CheckKind, type HouseRule, type RuleCheck } from "./rules";
 
 /**
  * The night's check (#239): one night's events against the booking and the host's checkable rules. Pure: it
- * reads nothing, writes nothing, and sends nothing. A clean night means no alert.
+ * reads nothing, writes nothing, and sends nothing. A clean night means no alert, unless camera events that a rule
+ * needed couldn't be counted: then the host is told the night wasn't fully checked, and when.
  */
 
 export interface NightBooking {
@@ -54,10 +55,19 @@ export interface Unchecked {
   why: string;
 }
 
+/** Camera events a checked rule needed that have no count, such as motion the camera kept no recording for. */
+export interface Uncounted {
+  events: number;
+  /** The first and last of them. */
+  from: string;
+  to: string;
+  devices: string[];
+}
+
 export type NightResult =
   | { status: "skipped"; reason: string }
-  | { status: "clean"; unchecked: Unchecked[] }
-  | { status: "flags"; flags: Flag[]; unchecked: Unchecked[]; alert: string; evidence?: MediaRef };
+  | { status: "clean"; unchecked: Unchecked[]; uncounted?: Uncounted; alert?: string }
+  | { status: "flags"; flags: Flag[]; unchecked: Unchecked[]; uncounted?: Uncounted; alert: string; evidence?: MediaRef };
 
 export const NO_CHECKABLE_RULE = "No house rule the cameras can watch, so there's nothing to check.";
 
@@ -114,6 +124,8 @@ export function checkNight(input: NightInput): NightResult {
 
   const flags: Flag[] = [];
   const unchecked: Unchecked[] = [];
+  const uncountedEvents = events.filter((event) => event.source === "camera" && !event.counts);
+  let cameraChecked = false;
   for (const rule of checked) {
     const kind = rule.check.kind;
     if (input.allow.includes(kind)) {
@@ -126,7 +138,8 @@ export function checkNight(input: NightInput): NightResult {
       continue;
     }
     // A camera event with no count yet is listed, never guessed. The counted ones are still checked.
-    const uncounted = kind === "quiet" ? 0 : events.filter((event) => event.source === "camera" && !event.counts).length;
+    if (kind !== "quiet") cameraChecked = true;
+    const uncounted = kind === "quiet" ? 0 : uncountedEvents.length;
     if (uncounted) unchecked.push({ kind, why: `${uncounted} camera event${uncounted === 1 ? " wasn't" : "s weren't"} counted.` });
     if (!result.sighted.length || result.sighted.length < needed(input.sightings, kind)) continue;
     const peak = result.sighted.reduce((best, s) => (s.value > best.value ? s : best));
@@ -144,7 +157,14 @@ export function checkNight(input: NightInput): NightResult {
       ...(evidence ? { evidence } : {}),
     });
   }
-  if (!flags.length) return { status: "clean", unchecked };
+  const uncounted: Uncounted | undefined =
+    cameraChecked && uncountedEvents.length
+      ? { events: uncountedEvents.length, from: uncountedEvents[0]!.at, to: uncountedEvents[uncountedEvents.length - 1]!.at, devices: [...new Set(uncountedEvents.map((event) => event.device.trim()))] }
+      : undefined;
+  if (!flags.length) {
+    if (!uncounted) return { status: "clean", unchecked };
+    return { status: "clean", unchecked, uncounted, alert: `Tonight at ${input.label}: nothing on camera broke the house rules, but ${uncountedText(uncounted, input.timeZone)}` };
+  }
   const evidence = flags.find((flag) => flag.evidence)?.evidence;
-  return { status: "flags", flags, unchecked, alert: alertText(input.label, flags, input.timeZone), ...(evidence ? { evidence } : {}) };
+  return { status: "flags", flags, unchecked, ...(uncounted ? { uncounted } : {}), alert: alertText(input.label, flags, input.timeZone, uncounted), ...(evidence ? { evidence } : {}) };
 }
