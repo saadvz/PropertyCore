@@ -126,6 +126,12 @@ export interface JobView {
   movedTo?: { date: string; day: string; time: string; at: string; round: number };
   /** The host moved it after its door code went out (move_cleaning): each update tells the cleaner not to use that code. */
   movedAfterCode?: true;
+  /**
+   * Its door code went out and the cleaner never texted START or DONE, and a newer cleaning has its
+   * times on the same day, or on a later day once this one's day has passed (#323). It stays as it is,
+   * but the next "guests have left", START, DONE and photos go to the newer cleaning.
+   */
+  setAside?: true;
   version: number;
   hostCheckoutVersion: number;
   hostCheckInVersion: number;
@@ -500,6 +506,8 @@ export interface CleanerCore {
    * Grok passes them from chat. The cleaner's next text goes out as it would after a host text.
    */
   setHostTimes(input: { checkout: number; checkIn: number; keepCheckIn?: boolean }): Promise<CleanerText[]>;
+  /** The cleaning setHostTimes would time now, or undefined when none is left to time. */
+  timesTargetId(): string | undefined;
   /** When the held checkout update goes out, as an ISO time. Undefined when no update is held. */
   updateDueAt(): string | undefined;
   /** Sends a held checkout update whose hold has ended. */
@@ -790,6 +798,11 @@ interface Job {
   cleanOn?: { date: string; minutes: number };
   /** Bumped by each move, and when a move stops fitting, so the cleaner is asked again and must say YES again. */
   moveRound?: number;
+  /**
+   * Bumped each time a called-off cleaning comes back with its stay (#324). The cleaner may have been
+   * told it was canceled, so they get a new offer and must say YES again.
+   */
+  returnRound?: number;
   /** The host moved this cleaning after its door code went out: the update tells the cleaner not to use that code. */
   movedAfterCode?: boolean;
   /**
@@ -849,6 +862,8 @@ interface Tombstone {
   uid: string;
   version: number;
   contentHash: string;
+  /** The host called it off (callOffJob). Only a new checkout date brings it back. */
+  calledOff?: true;
 }
 
 interface ActionLease {
@@ -1522,10 +1537,7 @@ class Engine implements CleanerCore {
 
   async setHostTimes(input: { checkout: number; checkIn: number; keepCheckIn?: boolean }): Promise<CleanerText[]> {
     if (!this.enabled || !this.everConsented) return [];
-    // The first open cleaning whose checkout day hasn't passed: an old one left untimed is not the one the
-    // host is timing (a real host's times would have gone to it, 24 Nov). With none upcoming, the first open one.
-    const open = this.ordered().filter((item) => !item.canceled && !item.declined && !item.done && !item.started);
-    const job = open.find((item) => !this.beforeToday(item.checkoutDate)) ?? open[0];
+    const job = this.timesJob();
     if (!job) return [];
     delete job.usualTimes;
     this.addFact(job.id, "checkout", input.checkout);
@@ -1533,6 +1545,22 @@ class Engine implements CleanerCore {
     const sent = this.optedOut || this.problemHold ? [] : await this.drainOne();
     this.save();
     return sent;
+  }
+
+  timesTargetId(): string | undefined {
+    return this.timesJob()?.id;
+  }
+
+  /**
+   * The cleaning the host's times are for: the first open one whose checkout day hasn't passed. An old
+   * one left untimed is not the one the host is timing (a real host's times would have gone to it,
+   * 24 Nov). Nor is one whose door code already went out: its times can't change any more, as
+   * setJobTimes says, so a new stay checking out the same day gets them (#323). With none upcoming,
+   * the first open one.
+   */
+  private timesJob(): Job | undefined {
+    const open = this.ordered().filter((item) => !item.canceled && !item.declined && !item.done && !item.started && !this.pinDelivered(item));
+    return open.find((item) => !this.beforeToday(item.checkoutDate)) ?? open[0];
   }
 
   async setOpenTimes(input: { checkout: number; checkIn: number }): Promise<{ timed: number; sent: CleanerText[] }> {
@@ -1575,7 +1603,7 @@ class Engine implements CleanerCore {
     job.calledOff = true;
     job.version += 1;
     this.counters.canceled += 1;
-    this.tombstones.push({ uid: job.id, version: job.version, contentHash: job.contentHash });
+    this.tombstones.push({ uid: job.id, version: job.version, contentHash: job.contentHash, calledOff: true });
     this.dropClearance(job.id);
     this.cancelUnsentPin(job.id);
     this.cancelPendingReminders(job.id);
@@ -2314,7 +2342,36 @@ class Engine implements CleanerCore {
 
   /** The cleaning in progress: the code went to the cleaner and it isn't done, called off, or declined. */
   private progressJob(): Job | undefined {
-    return this.ordered().find((item) => !item.done && !item.canceled && !item.declined && this.pinDelivered(item));
+    const live = this.ordered().filter((item) => !item.done && !item.canceled && !item.declined && this.pinDelivered(item));
+    // A set-aside cleaning yields to a newer one whose code went out, and still takes a late DONE before that.
+    return live.find((item) => !this.setAside(item)) ?? live[0];
+  }
+
+  /**
+   * A cleaning whose door code went out, with no START or DONE, that a newer cleaning has replaced
+   * (#323): another cleaning, not called off or declined, has its checkout time and either cleans the
+   * same day, or a later day once this one's day has passed. It isn't the newer one's own earlier
+   * code: a cleaning whose code went out later than this one's doesn't replace it. A cleaning from
+   * today is never set aside by a later day's, because the cleaner may still be at work.
+   */
+  private setAside(job: Job): boolean {
+    if (job.done || job.started || job.canceled || job.declined || !this.pinDelivered(job)) return false;
+    const day = this.cleaningDay(job);
+    const dayPassed = this.beforeToday(day);
+    const sent = this.pinSentAt(job);
+    return this.jobsState.some((other) => {
+      if (other.id === job.id || other.canceled || other.declined || !this.latestFact(other.id, "checkout")) return false;
+      const otherDay = this.cleaningDay(other);
+      if (otherDay !== day && !(dayPassed && otherDay > day)) return false;
+      if (!this.pinDelivered(other)) return true;
+      return this.pinSentAt(other) > sent;
+    });
+  }
+
+  /** Where this cleaning's sent door-code text sits in the outbox, or -1. */
+  private pinSentAt(job: Job): number {
+    const key = this.pinKey(job);
+    return key ? this.outboxState.findIndex((item) => item.id === key && item.status === "sent") : -1;
   }
 
   /**
@@ -2355,13 +2412,15 @@ class Engine implements CleanerCore {
 
   private cleanerStep(): CleanerStep {
     if (this.problemHold) return "on-hold";
-    if (this.progressJob()) return "in-progress";
-    // The next cleaning, not a past one nobody timed or took. An earlier finished cleaning never hides it.
-    const open = this.ordered().filter((item) => !item.done && !item.canceled && !item.declined);
+    const progress = this.progressJob();
+    if (progress && !this.setAside(progress)) return "in-progress";
+    // The next cleaning, not a past one nobody timed or took, nor one set aside. An earlier finished cleaning never hides it.
+    const open = this.ordered().filter((item) => !item.done && !item.canceled && !item.declined && !this.setAside(item));
     const next = open.find((item) => !this.beforeToday(this.cleaningDay(item))) ?? open[0];
     const status = next ? this.derive(next) : undefined;
     if (status === "offered") return "needs-yes";
     if (status === "confirmed" || status === "awaiting_departure") return "waiting-for-guests";
+    if (progress) return "in-progress";
     const finished = this.ordered().some((item) => item.done && !item.canceled && !item.declined && this.pinDelivered(item));
     if (!next || finished) return "already-done";
     return "waiting-for-code";
@@ -2779,10 +2838,13 @@ class Engine implements CleanerCore {
     const seen = new Set<string>();
     for (const turnover of turnovers) {
       seen.add(turnover.id);
-      const tomb = this.tombstones.find((item) => item.uid === turnover.id);
+      const tomb = [...this.tombstones].reverse().find((item) => item.uid === turnover.id);
       const existing = this.jobsState.find((job) => job.id === turnover.id);
       if (!existing) {
-        if (tomb && turnover.contentHash === tomb.contentHash) continue;
+        // A stay that left the calendar and comes back brings its cleaning back (#324), except one the
+        // host called off on the same checkout date, and one whose checkout day has passed.
+        if (tomb?.calledOff && tomb.contentHash.startsWith(`${turnover.checkoutDate}|`)) continue;
+        if (tomb && turnover.contentHash === tomb.contentHash && this.beforeToday(turnover.checkoutDate)) continue;
         this.jobsState.push({
           id: turnover.id,
           departingUid: turnover.departingUid,
@@ -2802,9 +2864,12 @@ class Engine implements CleanerCore {
         });
         continue;
       }
-      if (existing.canceled && turnover.contentHash === existing.contentHash) continue;
       // The host called this stay off while the calendar still showed it. A new next booking doesn't bring it back; a new checkout date does.
       if (existing.canceled && existing.calledOff && turnover.checkoutDate === existing.checkoutDate) continue;
+      // A stay that left the calendar and comes back unchanged brings its cleaning back (#324): the stay is
+      // real again. Below, its version goes up, so the cleaner gets a new offer and says YES again, and the
+      // host's times stay. A cleaning whose checkout day has passed stays off: nobody is asked about a past day.
+      if (existing.canceled && turnover.contentHash === existing.contentHash && this.beforeToday(existing.checkoutDate)) continue;
       // Sequence numbers from different sources don't compare, so a stay taken over from another UID skips this.
       if (!moved.has(existing.id) && turnover.sequence < existing.sourceSequence) continue;
       // The stay's check-in is not part of the content hash, so it is kept up to date here.
@@ -2827,6 +2892,11 @@ class Engine implements CleanerCore {
       existing.contentHash = turnover.contentHash;
       existing.sourceSequence = turnover.sequence;
       existing.version += 1;
+      if (existing.canceled) {
+        // Back from canceled: an earlier offer or YES doesn't count, so the cleaner is asked again (#324).
+        existing.returnRound = (existing.returnRound ?? 0) + 1;
+        existing.announced = null;
+      }
       existing.canceled = false;
       delete existing.calledOff;
       // A moved cleaning was moved inside the old stay's gap: a new date drops it, and the cleaner is asked again.
@@ -2951,7 +3021,7 @@ class Engine implements CleanerCore {
           body: waitingForYesNote(this.options.property.address),
         };
       }
-      const id = `offer:${job.id}:${job.checkoutDate}:${checkout.minutes}:${job.nextCheckInDate ?? ""}:${checkMinutes ?? ""}`;
+      const id = `offer:${job.id}:${job.checkoutDate}:${checkout.minutes}:${job.nextCheckInDate ?? ""}:${checkMinutes ?? ""}${returnSuffix(job)}`;
       if (this.delivery(id) === "sent") return null;
       return {
         id,
@@ -3740,7 +3810,9 @@ class Engine implements CleanerCore {
         const result = await this.reply(from, START_ACK, "start", "start", inboundId);
         return { ...result, seen: this.replySeen("start", inboundId, result.sent.length) };
       }
-      const job = this.ordered().find((item) => this.pinDelivered(item) && !item.started && !item.done);
+      // A set-aside cleaning (#323) takes START only when no newer cleaning's code went out.
+      const ready = this.ordered().filter((item) => this.pinDelivered(item) && !item.started && !item.done);
+      const job = ready.find((item) => !this.setAside(item)) ?? ready[0];
       if (this.cleanerConsent !== "in" || !job) {
         if (this.cleanerConsent === "in") {
           const result = await this.guide(from, inboundId);
@@ -3849,6 +3921,7 @@ class Engine implements CleanerCore {
           }
         : {}),
       ...(job.movedAfterCode ? { movedAfterCode: true as const } : {}),
+      ...(this.setAside(job) ? { setAside: true as const } : {}),
       version: job.version,
       hostCheckoutVersion: checkout?.version ?? 0,
       hostCheckInVersion: checkin?.version ?? 0,
@@ -4059,11 +4132,13 @@ class Engine implements CleanerCore {
 
   /** The confirmed job the host's departure or a later checkout time is about. A started or finished cleaning is never moved or released again. */
   private releaseJob(): Job | undefined {
-    return this.ordered().find((job) => {
+    const waiting = this.ordered().filter((job) => {
       if (job.done || job.started) return false;
       const status = this.derive(job);
       return status === "confirmed" || status === "awaiting_departure" || status === "cleared";
     });
+    // A set-aside cleaning (#323) never takes the newer cleaning's "guests have left".
+    return waiting.find((job) => !this.setAside(job)) ?? waiting[0];
   }
 
   /** The job whose door-code text is the latest: the one waiting for release, or else the last cleaning that started. */
@@ -4954,7 +5029,12 @@ function aliasesOf(job: Job): string[] {
 /** The confirm text's outbox id. It is stored, and confirmSent finds the confirm by it, so it must stay the same. */
 function confirmId(job: Job, minutes: number): string {
   // A moved cleaning needs its own YES: each move round has its own confirm. Unmoved ids are unchanged.
-  return `confirm:${job.id}:${job.checkoutDate}:${minutes}:${job.nextCheckInDate ?? ""}${job.moveRound ? `:m${job.moveRound}` : ""}`;
+  return `confirm:${job.id}:${job.checkoutDate}:${minutes}:${job.nextCheckInDate ?? ""}${job.moveRound ? `:m${job.moveRound}` : ""}${returnSuffix(job)}`;
+}
+
+/** A cleaning that came back after it was called off (#324) needs its own offer and YES. Ids of one that never did are unchanged. */
+function returnSuffix(job: Job): string {
+  return job.returnRound ? `:b${job.returnRound}` : "";
 }
 
 /** The read lists this job's booking: a stay or a merged source UID is one the job was read under. */

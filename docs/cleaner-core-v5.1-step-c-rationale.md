@@ -47,7 +47,7 @@ The base is the single engine. A staged pipeline (parse, reconcile, plan, delive
 
 - We accept a JSON file in `dataDir` in exchange for a restart that reloads the same outbox. There is no network fetch of the Guesty URL.
 - We accept one outbound notice per poll or reply in exchange for one question at a time. A second turnover stays on the job list until the earlier one is confirmed, declined, or canceled.
-- We accept that a removed stay stays canceled when the same snapshot returns, in exchange for a tombstone that an older poll cannot undo. A changed snapshot of that same UID updates the one job in place.
+- A removed stay's cleaning is canceled with a tombstone, and the same job comes back when that stay returns, changed or not (saadvz/PropertyCore#324, which replaced the rule that an unchanged return stayed canceled). The cleaner may have been told it was canceled, so a returned cleaning gets a new offer and needs a new YES. A cleaning the host called off stays off until its checkout date changes, and one whose checkout day has passed stays off. An older SEQUENCE is still skipped.
 - We accept property default clocks (11:00 AM and 4:00 PM) as the question's proposed time, in exchange for never reading a clock from iCal.
 
 ## Alternatives considered
