@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 
 const GATES = readFileSync("docs/cleaner-core-safety-gates.md", "utf8");
 const SECTION = GATES.split("## The host hears progress, and moved cleanings (findings #6, #8)")[1]?.split("\n## ")[0] ?? "";
-const ROWS = ["Progress told once", "Promise matches the wake", "Move needs the host's yes", "Inside the gap", "The cleaner's own YES", "Code never early", "Records follow"];
+const ROWS = ["Progress told once", "Promise matches the wake", "Move needs the host's yes", "Inside the gap", "The cleaner's own YES", "Code never early", "After the code went out", "Records follow"];
 
 describe("safety gates for the host's progress notes and moved cleanings", () => {
   it("lists every row", () => {
