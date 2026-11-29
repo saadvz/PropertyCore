@@ -54,7 +54,8 @@ export const NIGHT_STALE_MS = 12 * 60 * 60_000;
 /**
  * The nightly stay check (#239) on the property's camera events, once per night: last night and tonight are looked
  * at, and a night is checked once its window (ending at the host's check time, or checkout on the last night) has
- * been closed for 30 minutes. A clean night is recorded too, so each night is checked and told once.
+ * been closed for 30 minutes. A clean night is recorded too, so each night is checked and told once. A night with no
+ * flag but camera events that still couldn't be counted is told as not fully checked, since a rule break could be in them.
  */
 export function stayNightSource(desk: CameraDesk, ledger: HostAlertLedger, now: Date, timeZone: string): AlertSource {
   return {
@@ -71,7 +72,7 @@ export function stayNightSource(desk: CameraDesk, ledger: HostAlertLedger, now: 
         if (result.status === "skipped") continue;
         if (result.unchecked.length && since < NIGHT_COUNT_WAIT_MS) continue;
         items.push({
-          ...(result.status === "flags" ? { alert: { id: `stay-night:${night}`, kind: "stay-night" as const, text: result.alert } } : {}),
+          ...(result.alert ? { alert: { id: `stay-night:${night}`, kind: "stay-night" as const, text: result.alert } } : {}),
           commit: () => ledger.markNight(night),
         });
       }
