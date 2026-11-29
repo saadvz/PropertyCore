@@ -285,7 +285,9 @@ Behind each account's switch:
   the host agreed to. `stay-check.json` keeps the rules, the check time, per-stay allowances and the sightings each
   kind needs after false flags. With Cameras on too, and Cleaner Core or Fixer Core at the property, the host-alert
   clock (#250) checks each night once, 30 minutes after its window closes (up to an hour while events are still
-  being counted), and sends a flagged night through the account's Alerts routine; a clean night sends nothing.
+  being counted), and sends a flagged night through the account's Alerts routine; a clean night sends nothing. A
+  night with no flag but camera events a rule needed that still couldn't be counted (such as motion the camera kept
+  no recording for) is sent too, saying when and on which camera, so the host can look in the camera's own app.
 - **Guest messages (`guest-messages`).** `get_guest_facts`, `save_guest_facts`, `read_guest_message` and
   `save_guest_reply`, listed when any property runs a flow, the guest-message instruction on connect, and Cleaner
   Core's `set_late_checkout`. Property Core returns the guest's words, the stay and the house facts that answer

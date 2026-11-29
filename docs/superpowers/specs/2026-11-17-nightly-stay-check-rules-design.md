@@ -218,11 +218,22 @@ The result is one of:
 
 ```ts
 | { status: "skipped"; reason: string }
-| { status: "clean"; unchecked: Unchecked[] }
-| { status: "flags"; flags: Flag[]; unchecked: Unchecked[]; alert: string; evidence?: MediaRef }
+| { status: "clean"; unchecked: Unchecked[]; uncounted?: Uncounted; alert?: string }
+| { status: "flags"; flags: Flag[]; unchecked: Unchecked[]; uncounted?: Uncounted; alert: string; evidence?: MediaRef }
 ```
 
 A clean night sends nothing, and the result says so.
+
+As built (29 Nov): a camera event a checked camera rule needed that still has no
+count (`uncounted`: how many, the first and last time, which cameras) keeps the
+night from passing as clean. In the counting week, Ring kept no recording for
+about half of one doorbell's motion events, so there was no still to count; a rule break in
+them can't be seen. The night with no flag gets an `alert` of its own ("nothing
+on camera broke the house rules, but 3 camera events between 7:20 PM and
+10:40 PM on the Front door camera couldn't be counted, so they weren't checked.
+You can look for them in the camera's own app."), and a flagged night's alert
+adds the same sentence. Uncounted events no rule needed tonight (quiet only, or
+the kind allowed or unchecked for the stay) tell nothing.
 
 ### The alert text
 
