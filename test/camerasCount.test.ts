@@ -1,17 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { fakeCameraProvider } from "../src/cameras/fake";
-import { CameraCounting, countable } from "../src/cameras/count";
+import { CameraProviderError } from "../src/cameras/adapter";
+import { CameraCounting, countable, RETRY_AFTER_MS } from "../src/cameras/count";
 import { fakeCounter } from "../src/cameras/counter";
 import { latestCounts, memoryLog, type CameraEventLine } from "../src/cameras/lines";
 
 const line = (id: string, at: string, label?: string): CameraEventLine => ({ type: "camera", id, at, device: "Front door", deviceId: "dev-aaa", provider: "fake", kind: "motion", ...(label ? { label } : {}) });
 const tokens = { get: () => ({ access: "a", refresh: "r", expiresAt: Number.MAX_SAFE_INTEGER }), save: () => {} };
 
-function setup(options: { inStay?: (at: string) => boolean; cap?: number } = {}) {
+function setup(options: { inStay?: (at: string) => boolean; cap?: number; now?: () => Date } = {}) {
   const provider = fakeCameraProvider();
   const log = memoryLog();
   const counter = fakeCounter(() => ({ people: 4, vehicles: 1, animals: 0 }));
-  const counting = new CameraCounting({ provider, account: { tokens }, counter, log, inStay: options.inStay ?? (() => true), nightOf: (at) => at.slice(0, 10), ...(options.cap ? { cap: options.cap } : {}) });
+  const counting = new CameraCounting({ provider, account: { tokens }, counter, log, inStay: options.inStay ?? (() => true), nightOf: (at) => at.slice(0, 10), ...(options.cap ? { cap: options.cap } : {}), ...(options.now ? { now: options.now } : {}) });
   return { provider, log, counter, counting };
 }
 
@@ -55,6 +56,34 @@ describe("the counting pass", () => {
     expect(await counting.run()).toMatchObject({ failed: 0, counted: 0 });
     expect(provider.calls.filter((call) => call.call === "snapshot")).toHaveLength(3);
     expect(latestCounts(log.read()).size).toBe(0);
+  });
+
+  it("says why stills failed, and with a clock spaces each event's tries 30 minutes apart", async () => {
+    const clock = { now: new Date("2026-11-28T22:45:00.000Z") };
+    const { log, provider, counting } = setup({ now: () => clock.now });
+    provider.failSnapshots = 1;
+    log.append(line("e1", "2026-11-26T15:00:00.000Z"));
+    expect(await counting.run()).toEqual({ counted: 0, failed: 1, waiting: 0, failures: { "The snapshot didn't come.": 1 } });
+    clock.now = new Date(clock.now.getTime() + RETRY_AFTER_MS - 60_000);
+    expect(await counting.run()).toEqual({ counted: 0, failed: 0, waiting: 0 });
+    clock.now = new Date(clock.now.getTime() + 60_000);
+    expect(await counting.run()).toEqual({ counted: 1, failed: 0, waiting: 0 });
+    expect(provider.calls.filter((call) => call.call === "snapshot")).toHaveLength(2);
+  });
+
+  it("stops the pass when Ring asks to slow down, spending no try", async () => {
+    const { log, provider, counting } = setup();
+    let slow = true;
+    const snapshot = provider.snapshot.bind(provider);
+    provider.snapshot = async (...args) => {
+      if (slow) throw new CameraProviderError("Ring asked us to slow down.", "rate-limited");
+      return snapshot(...args);
+    };
+    for (let i = 0; i < 3; i++) log.append(line(`e${i}`, `2026-11-26T15:0${i}:00.000Z`));
+    expect(await counting.run()).toEqual({ counted: 0, failed: 0, waiting: 3, failures: { "Ring asked us to slow down.": 1 } });
+    for (let i = 0; i < 4; i++) await counting.run();
+    slow = false;
+    expect(await counting.run()).toEqual({ counted: 3, failed: 0, waiting: 0 });
   });
 
   it("counts at most the cap a night and leaves the rest waiting", async () => {

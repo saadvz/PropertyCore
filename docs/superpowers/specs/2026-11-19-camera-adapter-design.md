@@ -498,6 +498,11 @@ and fake counter; nothing has talked to Ring.
   10 minutes are left to the webhook, and an event at the same camera, kind and
   time (within 5 s) as a stored line isn't stored again under the history's id.
   Ring's history gives no labels, so a filled event is counted as plain motion.
+- **Counting retries are spaced** (28 Nov): a still that fails is tried again
+  no sooner than 30 minutes later, three tries in all; Ring asking us to slow
+  down spends no try and ends the pass. Each pass with failures logs one line
+  with Ring's own messages and how many. In the first live fill, 44 of 77 stills
+  failed their three tries within minutes, with no reason on record.
 - **Dropped webhooks are logged** with their reason and without their body: a
   type we don't use, a camera nobody picked, a repeat, or a line the event log
   couldn't take.

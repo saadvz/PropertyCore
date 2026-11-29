@@ -443,7 +443,7 @@ function countingFor(h: HostedCleaner, tenant: Tenant, property: Property): Came
   if (!counting) {
     const desk = deskFor(h, tenant, property);
     const root = propertyFolder(h.dataRoot, tenant.id, property);
-    counting = new CameraCounting({ provider, account: ref, counter, log: sharedCameraLog(root, () => h.now()), inStay: (at) => desk.counts(at), nightOf: (at) => desk.nightOf(at), capAt: (at) => desk.capAt(at) });
+    counting = new CameraCounting({ provider, account: ref, counter, log: sharedCameraLog(root, () => h.now()), inStay: (at) => desk.counts(at), nightOf: (at) => desk.nightOf(at), capAt: (at) => desk.capAt(at), now: () => h.now() });
     countings.set(key, counting);
   }
   return counting;
@@ -483,7 +483,8 @@ export async function tickAllCameras(h: HostedCleaner): Promise<void> {
       if (!found) continue;
       try {
         await fillGaps(h, found.tenant, found.property, place.cameras);
-        await countingFor(h, found.tenant, found.property)?.run();
+        const run = await countingFor(h, found.tenant, found.property)?.run();
+        if (run?.failures) h.log(countingFailedLine(run.failures));
       } catch {
         h.log(`The cameras couldn't run ${place.tenantId}/${place.propertyId}'s clock this round.`);
       }
@@ -491,6 +492,13 @@ export async function tickAllCameras(h: HostedCleaner): Promise<void> {
   } finally {
     round = false;
   }
+}
+
+/** One line for the stills a counting pass couldn't count: Ring's own messages and how many, nothing else. */
+export function countingFailedLine(failures: Record<string, number>): string {
+  const total = Object.values(failures).reduce((sum, n) => sum + n, 0);
+  const why = Object.entries(failures).map(([message, n]) => `${message} (${n})`).join(" ");
+  return `Counting couldn't fetch or count ${total} camera still${total === 1 ? "" : "s"} this pass. ${why}`;
 }
 
 /** A property's counting week (#239), for the admin page's sheet link. */
