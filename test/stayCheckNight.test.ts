@@ -82,6 +82,34 @@ describe("checkNight", () => {
     expect(result.unchecked).toEqual([{ kind: "people", why: "1 camera event wasn't counted." }]);
   });
 
+  it("a night with uncounted camera events isn't called clean: the host is told when, and where (#239)", () => {
+    const uncounted = (at: string, device = "Front door"): StayEvent => ({ ...camera(at, undefined, { device }), counts: undefined });
+    const one = night([BOOKED], [camera("2026-11-21T02:00:00Z", { people: 3 }), uncounted("2026-11-21T02:10:00Z")], { booking: { guests: 6 } });
+    expect(one).toMatchObject({ status: "clean", uncounted: { events: 1, from: "2026-11-21T02:10:00Z", to: "2026-11-21T02:10:00Z", devices: ["Front door"] } });
+    expect(one.status === "clean" && one.alert).toBe(
+      "Tonight at Lake House: nothing on camera broke the house rules, but a camera event at 9:10 PM on the Front door camera couldn't be counted, so it wasn't checked. You can look for it in the camera's own app.",
+    );
+    const three = night([MAX6, CARS], [uncounted("2026-11-21T00:20:00Z"), uncounted("2026-11-21T01:05:00Z", "Driveway camera"), uncounted("2026-11-21T03:40:00Z")]);
+    expect(three.status === "clean" && three.alert).toBe(
+      "Tonight at Lake House: nothing on camera broke the house rules, but 3 camera events between 7:20 PM and 10:40 PM on the Front door and Driveway cameras couldn't be counted, so they weren't checked. You can look for them in the camera's own app.",
+    );
+  });
+
+  it("a flagged night also names the events that couldn't be counted", () => {
+    const result = night([MAX6], [camera("2026-11-21T02:00:00Z", { people: 8 }), { ...camera("2026-11-21T02:30:00Z", {}), counts: undefined }]);
+    expect(result.status === "flags" && result.alert).toBe(
+      "Tonight at Lake House: 8 people on camera at 9:00 PM, and the house rules allow 6. Also, a camera event at 9:30 PM on the Front door camera couldn't be counted, so it wasn't checked. You can look for it in the camera's own app.",
+    );
+  });
+
+  it("uncounted events no camera rule needed tonight tell nothing", () => {
+    const events = [{ ...camera("2026-11-21T02:10:00Z", {}), counts: undefined }];
+    expect(night([QUIET], events)).toEqual({ status: "clean", unchecked: [{ kind: "quiet", why: "No noise readings tonight." }] });
+    expect(night([PETS], events, { booking: { guests: 2, pets: 1 } })).toEqual({ status: "clean", unchecked: [{ kind: "pets", why: "The stay was booked with a pet." }] });
+    expect(night([MAX6], events, { allow: ["people"] })).toEqual({ status: "clean", unchecked: [{ kind: "people", why: "The host allowed this for the stay." }] });
+    expect(night([BOOKED], events).status === "clean" && night([BOOKED], events)).not.toHaveProperty("alert");
+  });
+
   it("an animal on a no-pet stay", () => {
     const result = night([PETS], [camera("2026-11-21T02:00:00Z", { animals: 1 })]);
     expect(result.status === "flags" && result.flags[0]).toMatchObject({ kind: "pets", peak: 1 });

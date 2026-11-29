@@ -251,6 +251,19 @@ describe("the nightly check's timing (Saad, 21 Nov: window close plus 30 minutes
     expect(readHostAlerts(dir).nights).toEqual(["2026-11-20"]);
   });
 
+  it("a night with no flag but uncounted camera events is told once, as not fully checked (#239)", async () => {
+    const dir = root();
+    const text = "Tonight at Scratch Lane: nothing on camera broke the house rules, but a camera event at 9:10 PM on the Front door camera couldn't be counted, so it wasn't checked. You can look for it in the camera's own app.";
+    const d = desk(() => ({ status: "clean", unchecked: [{ kind: "people", why: "1 camera event wasn't counted." }], uncounted: { events: 1, from: "2026-11-21T02:10:00.000Z", to: "2026-11-21T02:10:00.000Z", devices: ["Front door"] }, alert: text }));
+    const handed: HostAlert[] = [];
+    await pass(dir, d, at(NIGHT_GRACE_MS), handed);
+    expect(handed).toEqual([]);
+    await pass(dir, d, at(NIGHT_COUNT_WAIT_MS), handed);
+    await pass(dir, d, at(NIGHT_COUNT_WAIT_MS + 5 * 60_000), handed);
+    expect(handed).toEqual([{ id: "stay-night:2026-11-20", kind: "stay-night", text }]);
+    expect(readHostAlerts(dir).nights).toEqual(["2026-11-20"]);
+  });
+
   it("a night closed more than 12 hours ago isn't told late", async () => {
     const dir = root();
     const d = desk(() => flags);
