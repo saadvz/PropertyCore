@@ -1,4 +1,4 @@
-import type { LockEvent, LockStatusEvent, VisitEvent } from "../visits/events";
+import type { LockEvent, LockStatusEvent, SensorEvent, VisitEvent } from "../visits/events";
 import { cleanEvent, VISIT_EVENTS_DIR, visitLogFor } from "../visits/store";
 import type { LockWebhookEvent } from "./adapter";
 
@@ -71,6 +71,12 @@ export function recordLockEvent(root: string, event: LockWebhookEvent, ctx: { de
     // Compared as the log would write it, so the door's name matches the lines already there.
     const clean = cleanEvent(line);
     if (clean?.type === "lock" && echoOf(lines, clean)) return "echo";
+    return log.append(line) ? "new" : "duplicate";
+  }
+  if (event.kind === "sensor-alert" || event.kind === "sensor-clear") {
+    if (!event.sensor) return "unstored";
+    const reading = event.kind === "sensor-clear" ? "clear" : event.sensor.reading;
+    const line: SensorEvent = { type: "sensor", id: event.id, at: event.at, device, reading, ...(event.sensor.celsius !== undefined ? { celsius: event.sensor.celsius } : {}), ...(event.sensor.limitCelsius !== undefined ? { limitCelsius: event.sensor.limitCelsius } : {}) };
     return log.append(line) ? "new" : "duplicate";
   }
   if (event.kind === "account-connected" || event.kind === "account-disconnected") {

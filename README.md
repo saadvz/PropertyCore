@@ -81,7 +81,9 @@ npm test
 
 CI runs the same commands, plus the secret scans, the baseline eval (`npm run test:eval`, see
 [`docs/eval.md`](docs/eval.md)), and the Cleaner Core proofs. Tests use made-up stores and 555 phone numbers
-only, and never send a real text. Deploying the hosted service is covered in
+only, and never send a real text. `npm run simulate` runs the checks that span days or weeks (a crew's code
+across three days, four weeks of nightly stay checks, a quarter of turnovers) over a made-up clock and writes a
+timeline of each; see [`test/sim/README.md`](test/sim/README.md). Deploying the hosted service is covered in
 [`docs/deployment.md`](docs/deployment.md#multi-tenant-cleaner-core-one-service-many-hosts). The main
 settings are in [`docs/environment-variables.md`](docs/environment-variables.md), and
 [`.env.example`](.env.example) lists the developer values.

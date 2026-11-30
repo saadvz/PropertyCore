@@ -22,6 +22,9 @@ credentials*.json
 *.sqlite*
 *.bak
 
+# Timelines written by `npm run simulate`
+sim-reports/
+
 # Logs, coverage, OS/editor files
 *.log
 ci-logs/

@@ -33,9 +33,8 @@ import { assistantProfile, cleanerAssistant, type CleanerAssistant } from "../cl
 import { TenantRegistry, type InviteRefusal } from "../cleaner-core/hosted/registry";
 import { migrateRegistry, MigrationError } from "../cleaner-core/hosted/migrate";
 import { migrateHubs } from "../hosted/hubStartup";
-import { drainAllTenants, handleHostedCleaner, tickAllFixers, hostedCleaner, splitTenantPath, type HostedCleaner } from "../cleaner-core/hosted/router";
-import { tickAllCameras } from "../hosted/cameras";
-import { tickAllHostAlerts } from "../hosted/hostAlerts";
+import { handleHostedCleaner, hostedCleaner, splitTenantPath, type HostedCleaner } from "../cleaner-core/hosted/router";
+import { hostedClockRound } from "../hosted/clockRound";
 import type { Tenant } from "../cleaner-core/hosted/registry";
 import { TenantSecrets } from "../cleaner-core/hosted/tenantSecrets";
 import { handleAdmin } from "../cleaner-core/hosted/admin";
@@ -48,7 +47,7 @@ import { phoneCodesFor } from "../hosted/phoneCodes";
 import { accountDoor, SignUpDesk } from "../hosted/signUp";
 import { openAccount, pointVoiceOnce } from "../cleaner-core/hosted/lines";
 import { retryVoiceDeletes, VOICE_PATH, VOICE_TRANSCRIPT_PATH } from "../hosted/voice";
-import { LOCK_WEBHOOK_PATH, tickAllLocks } from "../hosted/locks";
+import { LOCK_WEBHOOK_PATH } from "../hosted/locks";
 import { lockAdapter, setLockAdapter } from "../locks/registry";
 import { locksConfigured, logFeatureSettings } from "../features/features";
 import { seamFromEnv } from "../locks/seam";
@@ -1150,14 +1149,8 @@ export function createSetupServer(options: SetupServerOptions = {}): TourCoreSer
       .then(() => {
         if (!cleanerOn()) return undefined;
         // Fixer Core's clock runs on the same tick, after the alerts: booked visits start, code texts go once.
-        if (multiTenant())
-          return drainAllTenants(hostedCleanerService)
-            .catch(() => undefined)
-            .then(() => tickAllFixers(hostedCleanerService))
-            .then(() => tickAllLocks(hostedCleanerService).catch(() => undefined))
-            .then(() => tickAllCameras(hostedCleanerService).catch(() => undefined))
-            // Host alerts (#250): missed visits, the night's check, packages not seen and camera health, each behind its flag.
-            .then(() => tickAllHostAlerts(hostedCleanerService).catch(() => undefined));
+        // Host alerts (#250) run last: missed visits, the night's check, packages not seen and camera health, each behind its flag.
+        if (multiTenant()) return hostedClockRound(hostedCleanerService);
         return drainCleanerAlerts(installation.root, () => installation.env(), clock);
       })
       .catch(() => undefined);

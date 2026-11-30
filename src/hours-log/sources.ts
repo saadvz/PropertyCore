@@ -12,6 +12,7 @@ import { VISIT_EVENTS_DIR, VisitLog } from "../visits/store";
 import type { RowKind } from "./codes";
 import type { RowFact } from "./fact";
 import { hostRecordRows, hostStepRows, readHostRecords, type HostRecords } from "./hostSources";
+import { managerFacts, managerRecordsOf, type ManagerRecords } from "./managerSources";
 import { CURRENT_RULES, routeFact, type OwnerRules } from "./ownerRules";
 
 export type { RowFact } from "./fact";
@@ -79,6 +80,8 @@ export interface PropertyRecords {
   lockLog?: { events: (LockEvent | LockConnectionEvent)[]; codeNames: CodeNames };
   /** The property's usual check-in and checkout times, `HH:MM`, when saved. */
   usualTimes?: { checkIn?: string; checkout?: string };
+  /** The house manager's and crew's entries, and urgent visits (#240). Absent gives none of their rows. */
+  manager?: ManagerRecords;
 }
 
 export type RowSource = (records: PropertyRecords) => RowFact[];
@@ -152,6 +155,7 @@ export function readRecords(root: string, options: { cameras?: boolean; now?: Da
     ...lockLogOf(root, safe),
     ...(property.checkInTime || property.checkoutTime ? { usualTimes: { ...(property.checkInTime ? { checkIn: property.checkInTime } : {}), ...(property.checkoutTime ? { checkout: property.checkoutTime } : {}) } } : {}),
     host: readHostRecords(root),
+    ...((manager) => (manager ? { manager } : {}))(safe(() => managerRecordsOf(root))),
   };
 }
 
@@ -493,7 +497,10 @@ export const ownerLockEntries: RowSource = (records) =>
 /** The host's own steps in the newer features (#18): approvals, choices and saves, each from that feature's own record. */
 export const hostRows: RowSource = (records) => (records.host ? [...hostStepRows(records.host), ...hostRecordRows(records.host)] : []);
 
-export const DEFAULT_SOURCES: readonly RowSource[] = [cleanerRows, fixerRows, supplyRows, packageRows, ownerLockEntries, hostRows];
+/** The house manager's log and urgent visits (#240). */
+export const managerRows: RowSource = (records) => managerFacts(records.manager, (jobId) => checkoutOf(records, jobId));
+
+export const DEFAULT_SOURCES: readonly RowSource[] = [cleanerRows, fixerRows, supplyRows, packageRows, ownerLockEntries, hostRows, managerRows];
 
 const factKey = (fact: RowFact) => `${fact.kind}|${fact.reference}|${fact.at}`;
 

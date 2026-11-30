@@ -185,7 +185,7 @@ function logsOf(rows: HoursRow[], records: PropertyRecords): MonthLog[] {
     .sort(([a], [b]) => LOG_ORDER(a) - LOG_ORDER(b) || a.localeCompare(b))
     .map(([log, list]) => ({
       log,
-      name: log === "property-core" ? "Property Core" : log === "cleaner" ? (records.cleanerName ?? list[0]!.participant) : list[0]!.participant,
+      name: log === "property-core" ? "Property Core" : log === "cleaner" ? (records.cleanerName ?? list[0]!.participant) : log.startsWith("manager:") ? (records.manager?.name ? `${records.manager.name} (house manager)` : "House manager") : list[0]!.participant,
       rows: list,
       hours: Math.round(list.reduce((sum, row) => sum + row.hours, 0) * 100) / 100,
     }));
