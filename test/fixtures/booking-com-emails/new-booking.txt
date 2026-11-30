@@ -1,0 +1,17 @@
+From: Booking.com <noreply@booking.com>
+Subject: Booking.com - New booking! (4417203391, Sunday, October 18, 2026)
+
+For security precautions, make sure your URL reads https://admin.booking.com when you sign in.
+
+Scratch Lane Cottage
+
+Booking confirmation — 4417203391
+
+You just received a new booking from a Booking.com guest.
+Get instant push notifications and easily find new booking details with Pulse, the free Booking.com partner app. Find out more.
+
+https://admin.booking.com/hotel/hoteladmin/extranet_ng/manage/booking.html?res_id=4417203391&hotel_id=1000001&lang=en-us&from_confirmation_email=1
+
+Kind regards,
+
+The Booking.com Team
