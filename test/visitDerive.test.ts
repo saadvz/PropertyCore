@@ -150,8 +150,8 @@ describe("camera departures (#237, #240)", () => {
     expect(departure(noLock, camCtx("2027-01-05T00:00:00.000Z"))).toBeUndefined();
   });
 
-  it("is rule version 2", () => {
-    expect(RULES).toBe(2);
+  it("is rule version 3", () => {
+    expect(RULES).toBe(3);
   });
 });
 
