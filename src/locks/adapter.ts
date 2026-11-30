@@ -62,7 +62,17 @@ export type LockEventKind =
   | "account-disconnected"
   /** A reconnected account finished its first sync: its devices are listed again, maybe under new ids (#280 22). */
   | "account-synced"
+  /** A thermostat or noise sensor went past its limit, or came back inside it (#240). */
+  | "sensor-alert"
+  | "sensor-clear"
   | "other";
+
+/** What a sensor said, for a sensor-alert or sensor-clear event. Temperatures in °C. */
+export interface SensorReport {
+  reading: "too-cold" | "too-warm" | "noise" | "clear";
+  celsius?: number;
+  limitCelsius?: number;
+}
 
 /** One webhook from the partner, verified and parsed. Holds no code digits. */
 export interface LockWebhookEvent {
@@ -87,6 +97,8 @@ export interface LockWebhookEvent {
   battery?: number;
   /** The Property Core account the partner's account is tagged with, when it says. */
   customerKey?: string;
+  /** For a sensor-alert or sensor-clear: what the sensor reported. */
+  sensor?: SensorReport;
 }
 
 export interface LockAdapter {

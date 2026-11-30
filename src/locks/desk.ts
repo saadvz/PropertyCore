@@ -13,6 +13,8 @@ import { lockAdapter } from "./registry";
 import { deskFeatureOn } from "../features/features";
 import { pairPicked } from "./rehome";
 import { allDoorsConnected, packagesRelease, readDoorLocks, storedDevice, type DoorLocksFile, type ReleaseMode, type StandingPerson, type StandingRole } from "./settings";
+import { turnoverCodeWindow } from "../manager/crew";
+import { visitLogFor } from "../visits/store";
 
 export type { StandingPerson, StandingRole };
 
@@ -52,6 +54,8 @@ export interface LockDeskDeps {
   hostPhone?(): Promise<string | undefined>;
   /** Tells the host each note once, by its id (the alerts path). Never holds a code. */
   tell?(notes: GrantNote[]): Promise<void>;
+  /** The account's house manager switch (#240) is on: standing codes may be for a manager and their crew. Off by default. */
+  managerOn?(): boolean;
 }
 
 /** What a code page's "show my code" gets: the code once, or why not. Never logged. */
@@ -425,9 +429,11 @@ export class LockDesk {
     const door = this.door();
     if (!door.connected()) return fail("Standing codes need connected locks here first.");
     const name = typeof input.name === "string" ? input.name.trim() : "";
-    const role: StandingRole | undefined = input.role === "owner" || input.role === "co-owner" || input.role === "co-host" ? input.role : undefined;
+    const managerOn = this.deps.managerOn?.() === true;
+    const role: StandingRole | undefined =
+      input.role === "owner" || input.role === "co-owner" || input.role === "co-host" ? input.role : managerOn && (input.role === "manager" || input.role === "crew") ? input.role : undefined;
     if (!name || name.length > 60 || /\d{4,}/.test(name)) return fail("Give the person's name, with no numbers in it.");
-    if (!role) return fail("Say who they are: owner (the host), co-owner, or co-host.");
+    if (!role) return fail(managerOn ? "Say who they are: owner (the host), co-owner, co-host, manager, or crew (someone on the manager's crew)." : "Say who they are: owner (the host), co-owner, or co-host.");
     const typed = typeof input.phone === "string" && input.phone.trim() !== "";
     let phone = typed ? normalizePhone(input.phone as string) : undefined;
     if (typed && !phone) return fail("That isn't a mobile number I can use. Ask for it with its country code, like +1 555 555 0142.");
@@ -442,7 +448,11 @@ export class LockDesk {
     if (this.standing(file).some((person) => person.phone === phone)) return fail(own ? "The host already has a standing code here. get_locks shows where it is." : `${name} already has a standing code here.`);
     const question = own
       ? `Give you your own standing door code at ${this.street()}? I'll text a private link to your number ending ${phone.slice(-4)}.`
-      : `Give ${name} their own standing door code at ${this.street()}? They get one text asking them to reply YES first.`;
+      : role === "crew"
+        ? `Give ${name} their own door code at ${this.street()}, as part of the manager's crew? It works only during turnovers, from an hour before each cleaning to its end. They get one text asking them to reply YES first.`
+        : role === "manager"
+          ? `Give ${name} their own door code at ${this.street()} as the house manager? It works during turnovers, from an hour before each cleaning to its end; for a walk-through, save an expected visit with their phone. Their entries go in the manager's log. They get one text asking them to reply YES first.`
+          : `Give ${name} their own standing door code at ${this.street()}? They get one text asking them to reply YES first.`;
     const gate = this.confirm("locks-standing", JSON.stringify([name, phone, role]), typeof input.confirmation === "string" ? input.confirmation : undefined, question);
     if (gate !== "go") return gate;
     const person: StandingPerson = { id: `std_${letters(10)}`, name, phone, role, addedAt: this.deps.now().toISOString() };
@@ -566,7 +576,21 @@ export class LockDesk {
   }
 
   private wantedStanding(person: StandingPerson) {
-    return { jobId: person.id, person: person.phone, label: person.name, who: person.role === "owner" ? ({ role: "host" } as const) : ({ role: "shared" } as const), window: standingWindow(person) };
+    return { jobId: person.id, person: person.phone, label: person.name, who: person.role === "owner" ? ({ role: "host" } as const) : person.role === "crew" || person.role === "manager" ? ({ role: "shared", standingId: person.id } as const) : ({ role: "shared" } as const), window: person.role === "crew" || person.role === "manager" ? this.crewWindow(person) : standingWindow(person) };
+  }
+
+  /**
+   * A manager's or crew member's code (#240) works only in turnover windows: the cleaning open now or the next one, the same digits
+   * moved each time, like a crew-day code (#243). With no cleaning ever, a window already over, so nothing goes on the lock.
+   */
+  private crewWindow(person: StandingPerson): { from: string; until: string } {
+    let window: { from: string; until: string } | undefined;
+    try {
+      window = turnoverCodeWindow(visitLogFor(this.root).read(), this.deps.now());
+    } catch {
+      window = undefined;
+    }
+    return window ?? { from: person.yesAt!, until: new Date(Date.parse(person.yesAt!) + 60_000).toISOString() };
   }
 
   /** The standing codes on the locks: each named person after their YES, not stopped or removed. A note for the host goes on (once each) unless the caller tells it. */

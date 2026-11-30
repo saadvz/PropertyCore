@@ -53,7 +53,7 @@ describe("visitWindow", () => {
 describe("wantedVisitCodes", () => {
   it("wants the visitor's own code for the visit, named as a visitor's", () => {
     expect(wantedVisitCodes(file(visit()), base)).toEqual({
-      wanted: [{ jobId: "v-0000aaaa", person: MIKE, window: { from: iso("11:30"), until: iso("17:00") }, label: "Mike Doyle", who: { role: "visitor" } }],
+      wanted: [{ jobId: "v-0000aaaa", person: MIKE, window: { from: iso("11:30"), until: iso("17:00") }, label: "Mike Doyle", who: { role: "visitor", visitId: "v-0000aaaa" } }],
       duringStay: [],
     });
   });
