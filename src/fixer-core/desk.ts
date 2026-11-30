@@ -40,12 +40,17 @@ import { ROUTINE_NOTHING_TO_DO, ROUTINE_WAIT_TEXTS, routineProposedNext, routine
 import { scheduleWords, vendorCalledOffNews, vendorTakenNews, vendorTimeTaken, vendorTooManyQuestion, standingOffQuestion, standingQuestion, vendorConfirmed, vendorConfirmedNews, vendorHeldQuestion, vendorMoved, vendorMovedNews, vendorNoAnswerNews, vendorNoDayNews, vendorProposal, visitWhen, VENDOR_ASKING_HOST } from "./texts";
 import { confirmAskText, confirmedNews, confirmedSentence, confirmHostAsk, confirmQuestion, confirmSoonNext, confirmThanks, noConfirmAtStart, proCodeLinkQuestion, visitSpan, type ConfirmVia } from "./texts";
 import { deskFeatureOn } from "../features/features";
-import { buildVisits } from "../visits/derive";
+import { buildVisits, type VisitRecord } from "../visits/derive";
+import { readCameras } from "../cameras/accounts";
+import { OUTDOOR_ROUTINE_NEXT, outdoorNotSeenNote, outdoorVisitText } from "./outdoorTexts";
+import { appendInvoiceLine, looksForwarded, MAX_INVOICE_BODY, MAX_INVOICE_LINES, matchInvoice, moneyAmounts, readInvoiceLines, type InvoiceLine, type InvoiceMatch, type InvoiceRecord } from "./invoices";
+import { invoicePaidQuestion, invoiceSummary } from "./invoiceTexts";
+import { authVerdict } from "../hub/emailAuth";
 import { fixerDue } from "../visits/due";
 import { crewVisit, repairVisit, type WindowEvent } from "../visits/events";
 import { messageEventId, visitLogFor, type VisitLog } from "../visits/store";
 import { stayKey, urgentAccessCheck, urgentStay, urgentTimeline, urgentVisitHolds, type GuestAnswer, type UrgentHold, type UrgentRefusal } from "./urgentVisit";
-import { CONFIRM_ASK_HOURS, MAX_HOST_STEPS, MAX_REPAIR_BLOCKS, TRADES, isTrade, letterToken, newId, readFixer, tokenHash, writeFixer, type SavedBlock, type Booking, type HostStep, type Candidate, type Contact, type FileNews, type FixerFile, type Job, type Pro, type ProReach, type Trade, type Upkeep, type StandingYes } from "./store";
+import { CONFIRM_ASK_HOURS, MAX_HOST_STEPS, MAX_REPAIR_BLOCKS, TRADES, isTrade, letterToken, newId, readFixer, tokenHash, writeFixer, type SavedBlock, type Booking, type HostStep, type Candidate, type Contact, type FileNews, type FixerFile, type Job, type Pro, type ProReach, type Trade, type Upkeep, type StandingYes, type VisitAccess } from "./store";
 
 /**
  * Fixer Core's desk: every tool's behaviour over one property's `fixer.json`. One call at a time.
@@ -131,7 +136,7 @@ export interface VisitView {
   /** The visit's end, with any extension. */
   until: string;
   timeZone: string;
-  access: "code" | "host";
+  access: VisitAccess;
   /** "during" from 30 minutes before the visit; "after" once its end has passed with no done. */
   phase: "before" | "during" | "after";
   /** Only from 24 hours before the visit. */
@@ -217,7 +222,7 @@ export interface UpkeepInput {
   leadDays?: number;
   proId?: string;
   /** The host's standing yes for a routine vendor (#237), or null to withdraw it. Always two calls. */
-  standing?: { proId?: string; from?: string; until?: string; access?: "code" | "host"; usualCents?: number } | null;
+  standing?: { proId?: string; from?: string; until?: string; access?: VisitAccess; usualCents?: number } | null;
   /** The first visit's date, YYYY-MM-DD, today or later (#237): the schedule runs on from it. Leave out to start a full period from today. */
   firstDate?: string;
   confirmation?: string;
@@ -284,7 +289,7 @@ function noteHostStep(job: Job, step: HostStep): void {
   job.hostSteps = steps.slice(-MAX_HOST_STEPS);
 }
 
-function fingerprintOf(b: { proId: string; from: string; until: string; estimateCents?: number; access: "code" | "host" }, order?: "before" | "after"): string {
+function fingerprintOf(b: { proId: string; from: string; until: string; estimateCents?: number; access: VisitAccess }, order?: "before" | "after"): string {
   return bookingFingerprint({ proId: b.proId, from: b.from, until: b.until, ...(b.estimateCents !== undefined ? { estimateCents: b.estimateCents } : {}), access: b.access, ...(order ? { cleaningOrder: order } : {}) });
 }
 
@@ -1199,7 +1204,7 @@ export class FixerDesk {
       // A standing yes, or taking one back, is always the host's two-call yes, even before Activate.
       const gate =
         standing !== undefined
-          ? this.confirm("fixer-upkeep-standing", existing?.id ?? "new", tokenHash(JSON.stringify({ ...input, confirmation: undefined })), input.confirmation, standing ? standingQuestion({ what: input.what.trim(), proName: this.proNameOf(file, standing.proId), schedule: scheduleWords(input.schedule!), ...(input.firstDate !== undefined ? { firstDate: input.firstDate } : {}), from: standing.from, until: standing.until, access: standing.access, ...(standing.usualCents !== undefined ? { usualCents: standing.usualCents } : {}) }) : standingOffQuestion({ what: input.what.trim(), proName: this.proNameOf(file, existing?.standing?.proId) }))
+          ? this.confirm("fixer-upkeep-standing", existing?.id ?? "new", tokenHash(JSON.stringify({ ...input, confirmation: undefined })), input.confirmation, standing ? standingQuestion({ what: input.what.trim(), proName: this.proNameOf(file, standing.proId), schedule: scheduleWords(input.schedule!), ...(input.firstDate !== undefined ? { firstDate: input.firstDate } : {}), from: standing.from, until: standing.until, access: standing.access, ...(standing.usualCents !== undefined ? { usualCents: standing.usualCents } : {}), ...(standing.access === "outside" ? { texts: this.textsOnLine(file, standing.proId), camera: this.cameraNames().join(" and ") } : {}) }) : standingOffQuestion({ what: input.what.trim(), proName: this.proNameOf(file, existing?.standing?.proId) }))
           : this.approved(file, "fixer-upkeep", existing?.id ?? "new", input, `Save upkeep: ${input.what.trim()}?`);
       if (gate !== "go") return gate;
       const item: Upkeep = {
@@ -1243,6 +1248,12 @@ export class FixerDesk {
     });
   }
 
+  /** The pro has a phone and texts on the line, so an outdoor visit's time can go to them (#239). */
+  private textsOnLine(file: FixerFile, proId: string): boolean {
+    const pro = file.pros.find((entry) => entry.id === proId);
+    return Boolean(pro?.reach.phone && pro.prefersText);
+  }
+
   private proNameOf(file: FixerFile, proId: string | undefined): string {
     return file.pros.find((pro) => pro.id === proId)?.name ?? "the pro";
   }
@@ -1257,7 +1268,12 @@ export class FixerDesk {
     if (!what) return "Say what it is.";
     const pro = file.pros.find((entry) => entry.id === raw.proId && entry.status === "saved");
     if (!pro) return "Pick a pro from your saved list for the standing yes.";
-    if (!pro.reach.phone || !pro.prefersText) return `${pro.name} doesn't text on the line, so their visits can't be confirmed by text. Save the upkeep without standing, and you'll be asked each time.`;
+    const outside = raw.access === "outside";
+    if (outside) {
+      // An outdoor visit (#239): the schedule makes it and the cameras check it, so the vendor needn't text.
+      if (!this.outdoorOn()) return "Outdoor visits aren't on for this account yet. Save the upkeep without standing, and you'll be asked each time.";
+      if (this.cameraNames().length === 0) return "No outdoor camera is picked for this property, so an outdoor visit couldn't be checked. Pick the cameras with pick_cameras first.";
+    } else if (!pro.reach.phone || !pro.prefersText) return `${pro.name} doesn't text on the line, so their visits can't be confirmed by text. Save the upkeep without standing, and you'll be asked each time.`;
     const hm = /^([01]\d|2[0-3]):([0-5]\d)$/;
     if (typeof raw.from !== "string" || typeof raw.until !== "string" || !hm.test(raw.from) || !hm.test(raw.until)) return "Give the usual hours as HH:MM, like 09:00 and 11:00.";
     const minutes = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
@@ -1265,7 +1281,7 @@ export class FixerDesk {
     if (span <= 0) return "The usual hours have to end later the same day.";
     if (span > MAX_VENDOR_HOURS * 60) return `The usual hours can be at most ${MAX_VENDOR_HOURS} hours.`;
     const access = raw.access ?? "code";
-    if (access !== "code" && access !== "host") return "Access is code or host.";
+    if (access !== "code" && access !== "host" && access !== "outside") return "Access is code, host or outside.";
     if (raw.usualCents !== undefined && !isInt(raw.usualCents, 100, 500_000)) return "The usual price has to be from $1 to $5,000.";
     return { proId: pro.id, from: raw.from, until: raw.until, access, ...(raw.usualCents !== undefined ? { usualCents: raw.usualCents } : {}) };
   }
@@ -1772,7 +1788,7 @@ export class FixerDesk {
   }
 
   /** The question for a booking, with the holds the host's yes would accept. */
-  private questionFor(job: Job, proName: string, b: { from: string; until: string; estimateCents?: number }, access: "code" | "host", holds: readonly BookingHold[], urgent = false, via?: ConfirmVia): string {
+  private questionFor(job: Job, proName: string, b: { from: string; until: string; estimateCents?: number }, access: VisitAccess, holds: readonly BookingHold[], urgent = false, via?: ConfirmVia): string {
     // An urgent visit the guest agreed to is during a stay by design: its overlap hold becomes one sentence.
     const shown = urgent ? holds.filter((hold) => hold !== "overlaps-stay") : holds;
     const extra = `${urgent ? URGENT_AGREED : job.crew ? crewScheduleSentence(job.crew) : ""}${via ? confirmedSentence({ proName, via }) : ""}`;
@@ -1878,7 +1894,7 @@ export class FixerDesk {
   }
 
   /** The host's yes to a booking (two calls, the second with the code), or to a raised price with `revised`. */
-  approveBooking(input: { jobId?: string; access?: "code" | "host"; cleaningOrder?: "before" | "after"; revised?: true; proId?: string; confirmedVia?: ConfirmVia; googleEvents?: GoogleEventList; confirmation?: string }): Promise<FixerReply> {
+  approveBooking(input: { jobId?: string; access?: VisitAccess; cleaningOrder?: "before" | "after"; revised?: true; proId?: string; confirmedVia?: ConfirmVia; googleEvents?: GoogleEventList; confirmation?: string }): Promise<FixerReply> {
     // Event text can hold long booking numbers. Only their dates are read, so they skip the card check.
     const { googleEvents, ...rest } = input;
     return this.guarded(rest, async () => {
@@ -2168,7 +2184,7 @@ export class FixerDesk {
       if (item.standing && texts === undefined) texts = (await this.deps.textsAllowed?.()) === true;
       const route = this.vendorRoute(file, item, next.nextDate, texts);
       if (route.kind !== "today") {
-        routine.push({ upkeepId: item.id, what: item.what, nextDate: next.nextDate, proName: route.pro.name, next: route.kind === "wait" ? `${route.why} ${ROUTINE_NOTHING_TO_DO}` : routineProposedNext(route.pro.name) });
+        routine.push({ upkeepId: item.id, what: item.what, nextDate: next.nextDate, proName: route.pro.name, next: route.kind === "wait" ? `${route.why} ${ROUTINE_NOTHING_TO_DO}` : item.standing?.access === "outside" ? `${OUTDOOR_ROUTINE_NEXT} ${ROUTINE_NOTHING_TO_DO}` : routineProposedNext(route.pro.name) });
         continue;
       }
       due.push({ upkeepId: item.id, trade: item.trade, what: item.what, nextDate: next.nextDate, ...(item.proId ? { proId: item.proId } : {}) });
@@ -2191,6 +2207,14 @@ export class FixerDesk {
     const here = this.deps.propertyId;
     const pro = file.pros.find((entry) => entry.id === standing.proId && entry.status === "saved");
     const phone = pro?.reach.phone;
+    if (standing.access === "outside") {
+      // An outdoor visit (#239) is made by the schedule: texting the vendor is a courtesy, never a gate.
+      if (!pro || !this.outdoorOn()) return today;
+      if (nextDate && (file.news ?? []).some((entry) => entry.kind === `vendor-no-day:${item.id}:${nextDate}`)) return today;
+      if (this.staysUnknown()) return { kind: "wait", pro, phone: "", why: routineWaitStays(pro.name) };
+      const textable = Boolean(people && here && phone && pro.prefersText && !people.stopped(phone) && !people.isHost(phone) && people.optedIn(phone) && people.rolesOn(phone, here).includes("pro") && texts !== false);
+      return { kind: "propose", pro, phone: textable ? phone! : "", why: "" };
+    }
     if (!people || !here || !pro || !phone || !pro.prefersText || people.stopped(phone) || people.isHost(phone)) return today;
     if (nextDate && (file.news ?? []).some((entry) => entry.kind === `vendor-no-day:${item.id}:${nextDate}`)) return today;
     if (this.staysUnknown()) return { kind: "wait", pro, phone, why: routineWaitStays(pro.name) };
@@ -2376,11 +2400,23 @@ export class FixerDesk {
         preferredAsk: this.preferredList(file),
         rotationAsk: this.rotationList(file),
         news,
+        ...this.invoicesToCheck(file),
       };
       this.write(file);
       await this.tell(notes);
       return ok(body);
     });
+  }
+
+  /** Unpaid invoices (#239), each with the host's summary, for check_fixes. Empty without the account's invoice checks. */
+  private invoicesToCheck(file: FixerFile): { invoices?: Record<string, unknown>[] } {
+    if (!this.visitsOn() || !this.invoicesOn()) return {};
+    try {
+      const unpaid = this.invoiceMatches(file).filter(({ match }) => !match.paidAt);
+      return unpaid.length ? { invoices: unpaid.map(({ match }) => { const view = this.invoiceView(file, match); return { invoiceId: view.invoiceId, proName: view.proName, ready: view.ready, tellHost: view.tellHost }; }) } : {};
+    } catch {
+      return {};
+    }
   }
 
   /** The crew's workday window open now, or else the next one, around the current stays. No early lead (#243). */
@@ -2941,9 +2977,11 @@ export class FixerDesk {
         if (!file.offAt) await this.confirmPass(file, job, notes);
         if (!file.offAt) this.lockPass(file, job, notes);
         if (!file.offAt) await this.codeTextPass(file, job, notes);
-        this.delayPass(file, job, notes);
+        // An outdoor visit's end is told by its end-of-day check, not as a visit that ran over (#239).
+        if (booking.access !== "outside") this.delayPass(file, job, notes);
       }
       if (!file.offAt) this.visitPass(file, notes);
+      if (!file.offAt) this.outdoorPass(file, notes);
       if (!file.offAt) await this.vendorPass(file, notes);
       // A done job's photos go 30 days after done, a cancelled job's 30 days after the cancel.
       prunePhotos(this.root, file.jobs.flatMap((job) => {
@@ -2964,6 +3002,27 @@ export class FixerDesk {
   private visitsOn(): boolean {
     const env = this.deps.env?.();
     return Boolean(env && deskFeatureOn(env, "visits"));
+  }
+
+  /** The account's "outdoor" switch (#239): routine vendors who work outside with no door code, checked on the cameras. Off by default. */
+  private outdoorOn(): boolean {
+    const env = this.deps.env?.();
+    return Boolean(env && deskFeatureOn(env, "outdoor"));
+  }
+
+  /** The account's "cameras" switch, so camera lines are read into visit records. */
+  private camerasOn(): boolean {
+    const env = this.deps.env?.();
+    return Boolean(env && deskFeatureOn(env, "cameras"));
+  }
+
+  /** The property's picked outdoor cameras, by name. */
+  private cameraNames(): string[] {
+    try {
+      return readCameras(this.root).cameras.map((camera) => camera.name);
+    } catch {
+      return [];
+    }
   }
 
   /** The last window written per visit, read once from the log. */
@@ -2994,7 +3053,7 @@ export class FixerDesk {
         const who = { role: "pro" as const, name: this.bookedName(file, job), proId: booking.proId };
         const windows: Omit<WindowEvent, "id" | "at">[] = job.crew
           ? crewWindows(job.crew, { ...this.occupyInput(file), stays: this.crewStays(file) }).windows.map((w) => ({ type: "visit-window", visit: crewVisit(job.id, w.day), kind: "crew-day", from: w.from, until: w.until, expectedAt: w.from, sameDay: false, who }))
-          : [{ type: "visit-window", visit: repairVisit(job.id), kind: "repair", from: booking.from, until: booking.extendedUntil ?? booking.until, expectedAt: booking.from, sameDay: false, who }];
+          : [{ type: "visit-window", visit: repairVisit(job.id), kind: booking.access === "outside" ? "outdoor" : "repair", from: booking.from, until: booking.extendedUntil ?? booking.until, expectedAt: booking.from, sameDay: false, who }];
         for (const window of windows) {
           live.add(window.visit);
           const sig = visitSig(window);
@@ -3024,6 +3083,41 @@ export class FixerDesk {
       }
     } catch {
       // The log is a record, not a gate.
+    }
+  }
+
+  /**
+   * Outdoor visits' end of day (#239): once a visit's local day is over, its camera check is final. Nobody seen,
+   * whatever the reason, is one note for the host, saying what the camera can and can't tell. A visit nobody said
+   * DONE for is then closed by the schedule, so next week's comes due; that close never says the work was done.
+   */
+  private outdoorPass(file: FixerFile, notes: HostNote[]): void {
+    if (!this.visitsOn()) return;
+    const outdoor = file.jobs.filter((job) => job.booking?.access === "outside" && job.booking.hostYes && (liveBooking(job) || job.state === "done"));
+    if (outdoor.length === 0) return;
+    let records: Map<string, VisitRecord>;
+    try {
+      const log = this.visitLog();
+      records = new Map(buildVisits(log.read(), { timeZone: this.timeZone(), codeNames: log.codeNames(), now: this.deps.now(), cameras: this.camerasOn() }).visits.map((visit) => [visit.id, visit]));
+    } catch {
+      return;
+    }
+    const tz = this.timeZone();
+    for (const job of outdoor) {
+      const check = records.get(repairVisit(job.id))?.outdoor;
+      if (!check?.final) continue;
+      const booking = job.booking!;
+      if (check.result !== "seen" && !job.news.some((item) => item.kind === "outdoor-not-seen")) {
+        const text = outdoorNotSeenNote({ proName: this.bookedName(file, job), what: job.what, when: visitWhen(booking.from, booking.until, tz), check, done: job.done !== undefined && job.done.by !== "schedule", cameras: this.cameraNames(), timeZone: tz });
+        notes.push(this.news(job, "outdoor-not-seen", text, `fixer:${job.id}:outdoor-not-seen`));
+      }
+      if (liveBooking(job)) {
+        // Closed by the schedule: not "done" by anyone, so no photo or preferred-pro questions follow.
+        job.state = "done";
+        job.done = { at: booking.extendedUntil ?? booking.until, by: "schedule" };
+        const item = file.upkeep.find((entry) => entry.id === job.sourceRef);
+        if (item) item.lastDoneAt = job.done.at;
+      }
     }
   }
 
@@ -3073,11 +3167,28 @@ export class FixerDesk {
         access: standing.access,
         hostYes: { at: standing.yesAt },
         fingerprint: bookingFingerprint({ proId: pro.id, ...span, ...(standing.usualCents !== undefined ? { estimateCents: standing.usualCents } : {}), access: standing.access }),
-        vendor: { upkeepId: item.id, proposedAt: at },
+        vendor: { upkeepId: item.id, proposedAt: at, ...(standing.access === "outside" ? { confirmedAt: at } : {}) },
       };
       file.jobs.push(draft);
       // Saved before the send, so a restart never proposes twice.
       this.write(file);
+      if (standing.access === "outside") {
+        // The schedule made it (#239): the vendor, when they text on the line, is told the time, and can move it.
+        if (!phone) continue;
+        const notice = outdoorVisitText({ proName: pro.name, what: item.what, street: streetOf(this.hub().property().address ?? ""), when: visitWhen(span.from, span.until, tz) });
+        let told = false;
+        try {
+          told = (await this.deps.send?.(phone, notice)) === true;
+        } catch {
+          // Unknown: never sent again.
+        }
+        if (told) {
+          draft.booking.vendor!.proposalSent = true;
+          this.logVendorText(draft, "out", "window-proposed", notice, phone);
+        }
+        this.write(file);
+        continue;
+      }
       const body = vendorProposal({ proName: pro.name, what: item.what, street: streetOf(this.hub().property().address ?? ""), when: visitWhen(span.from, span.until, tz) });
       let sent = false;
       try {
@@ -3355,6 +3466,164 @@ export class FixerDesk {
       .sort((a, b) => Date.parse(b.done!.at) - Date.parse(a.done!.at))[0];
   }
 
+  /** The account's "invoices" switch (#239): vendor invoices matched to their visits before the host pays. Off by default. */
+  private invoicesOn(): boolean {
+    const env = this.deps.env?.();
+    return Boolean(env && deskFeatureOn(env, "invoices"));
+  }
+
+  /** Every kept invoice matched to its visits, in the order kept, with paid marks. Derived each time: nothing about a match is saved. */
+  private invoiceMatches(file: FixerFile): { invoice: InvoiceRecord; match: InvoiceMatch }[] {
+    const lines = readInvoiceLines(this.root);
+    const invoices = lines.filter((line): line is InvoiceRecord => line.type === "invoice");
+    if (invoices.length === 0) return [];
+    const paid = new Map<string, string>();
+    for (const line of lines) if (line.type === "paid" && !paid.has(line.invoiceId)) paid.set(line.invoiceId, line.at);
+    const log = this.visitLog();
+    const tz = this.timeZone();
+    const visits = new Map(buildVisits(log.read(), { timeZone: tz, codeNames: log.codeNames(), now: this.deps.now(), cameras: this.camerasOn() }).visits.map((visit) => [visit.id, visit]));
+    return invoices.map((invoice, index) => ({
+      invoice,
+      match: matchInvoice(invoice, { jobs: file.jobs, visits, timeZone: tz, earlier: invoices.slice(0, index), ...(paid.has(invoice.id) ? { paidAt: paid.get(invoice.id)! } : {}), expected: (job) => this.expectedCents(file, job) }),
+    }));
+  }
+
+  /** One invoice for the agent: each billed date with how it's backed up, and the host's summary. */
+  private invoiceView(file: FixerFile, match: InvoiceMatch): Record<string, unknown> {
+    const proName = this.proNameOf(file, match.proId);
+    const cameras = this.cameraNames();
+    return {
+      invoiceId: match.invoiceId,
+      proName,
+      ...(match.reference ? { reference: match.reference } : {}),
+      totalCents: match.totalCents,
+      ready: match.ready,
+      ...(match.paidAt ? { paidAt: match.paidAt } : {}),
+      lines: match.lines.map((line) => ({ date: line.date, cents: line.cents, status: line.status, why: line.why, ...(line.jobId ? { jobId: line.jobId } : {}), ...(line.overCents !== undefined ? { overCents: line.overCents, expectedCents: line.expectedCents } : {}), ...(line.billedOn ? { billedOn: line.billedOn } : {}) })),
+      tellHost: invoiceSummary({ proName, match, ...(cameras.length ? { cameraWords: cameras.length === 1 ? `the ${cameras[0]} camera` : "the cameras" } : {}) }),
+    };
+  }
+
+  /**
+   * A vendor's invoice (#239), kept and matched to the visits it bills before the host pays. From an email, only
+   * the exact saved address of one of the host's pros counts: a stranger, a failed sender check or a forward is
+   * noted without its body and changes nothing. Every date and amount passed must be in the email as received.
+   * From the host's own word (a paper bill, an app), proId names the pro. Fixer Core never pays anyone.
+   */
+  saveInvoice(input: { proId?: string; email?: { from?: string; subject?: string; body?: string; messageId?: string; receivedAt?: string; authentication?: string }; fromHost?: true; reference?: string; totalCents?: number; lines?: { date?: string; cents?: number; what?: string }[] }): Promise<FixerReply> {
+    return this.guarded(input, () => {
+      const file = this.read();
+      const off = this.inactive(file);
+      if (off) return off;
+      if (!this.visitsOn() || !this.invoicesOn()) return fail("Invoice checks aren't on for this account.");
+      if (Boolean(input.email) === Boolean(input.fromHost)) return fail("Pass the vendor's email as received, or fromHost: true with proId for an invoice the host told you about. Not both.");
+      if (!Array.isArray(input.lines) || input.lines.length === 0 || input.lines.length > MAX_INVOICE_LINES) return fail(`Pass the invoice's lines, one per visit it bills (up to ${MAX_INVOICE_LINES}): date as YYYY-MM-DD and cents.`);
+      if (!isInt(input.totalCents, 100, 5_000_000)) return fail("Pass the invoice's total in cents, from $1 to $50,000.");
+      let codes: string[] = [];
+      try {
+        codes = this.door().codesForChecksAll();
+      } catch {
+        // No key: digit runs still go.
+      }
+      const lines: InvoiceLine[] = [];
+      for (const raw of input.lines) {
+        if (!raw || typeof raw.date !== "string" || !YMD.test(raw.date) || !isInt(raw.cents, 100, 500_000)) return fail("Each line needs date as YYYY-MM-DD and cents, from $1 to $5,000.");
+        const what = typeof raw.what === "string" && raw.what.trim() ? cleanNoticeText(raw.what, codes).trim().slice(0, 119) : undefined;
+        lines.push({ date: raw.date, cents: raw.cents, ...(what ? { what } : {}) });
+      }
+      const reference = typeof input.reference === "string" && input.reference.trim() ? input.reference.trim() : undefined;
+      if (reference && (!/^[A-Za-z0-9][A-Za-z0-9#\-\/ ]{0,23}$/.test(reference) || codes.some((code) => code && reference.includes(code)))) return fail("Give the invoice's own number or reference as it's printed: letters, digits and dashes, up to 24.");
+      const now = this.deps.now();
+      const at = now.toISOString();
+      const id = newId("inv_", 10);
+      let record: InvoiceRecord;
+      if (input.fromHost) {
+        const pro = file.pros.find((entry) => entry.id === input.proId && entry.status === "saved");
+        if (!pro) return fail("Pass proId: the saved pro the invoice is from.");
+        record = { type: "invoice", id, at, proId: pro.id, source: "host", ...(reference ? { reference } : {}), totalCents: input.totalCents!, lines };
+      } else {
+        const email = input.email!;
+        if (typeof email.from !== "string" || typeof email.subject !== "string" || typeof email.body !== "string" || !email.body.trim()) return fail("Pass the email as received: from, subject and body.");
+        if (email.body.length > MAX_INVOICE_BODY || email.subject.length > 500 || email.from.length > 300) return fail("That email is too long to keep.");
+        const sender = senderAddress(email.from);
+        const body = cleanNoticeText(email.body, codes);
+        const bodyHash = noticeHash(body);
+        const refused = (reason: "unknown-sender" | "failed-sender-check" | "forwarded" | "duplicate", next: string, extra: Record<string, unknown> = {}) => {
+          appendInvoiceLine(this.root, { type: "refused", at, reason, from: cleanNoticeText(email.from!, codes).slice(0, 300), bodyHash });
+          return ok({ kept: false, reason, ...extra, next });
+        };
+        const pro = file.pros.find((entry) => entry.status === "saved" && entry.reach.email && entry.reach.email.trim().toLowerCase() === sender);
+        if (!pro || (input.proId !== undefined && input.proId !== pro.id)) return refused("unknown-sender", "That email isn't from a pro's saved address, so nothing was matched or kept. If the host knows the vendor, save their email address with save_pro first.");
+        if (looksForwarded(email.subject, email.body)) return refused("forwarded", "A forwarded copy isn't the vendor's own email, so nothing was kept. Pass the original from the vendor, or the host's own word with fromHost.");
+        const verdict = email.authentication ? authVerdict(email.authentication, sender.split("@").at(-1) ?? "") : "unknown";
+        if (verdict === "fail") return refused("failed-sender-check", "That email failed its sender check, so it may not be from the vendor. Nothing was kept. Tell the host to check the bill with the vendor.");
+        const rawId = typeof email.messageId === "string" && email.messageId.trim() && email.messageId.length <= 300 ? email.messageId.trim() : undefined;
+        const messageId = rawId !== undefined ? cleanNoticeText(rawId, codes) : undefined;
+        // A second copy is known by the id as received (cleaning takes its digits out) or by the cleaned body.
+        const messageIdHash = rawId !== undefined ? noticeHash(rawId) : undefined;
+        const kept = readInvoiceLines(this.root).find((line): line is InvoiceRecord => line.type === "invoice" && line.source === "email" && ((messageIdHash !== undefined && line.email?.messageIdHash === messageIdHash) || line.email?.bodyHash === bodyHash));
+        if (kept) return refused("duplicate", "That invoice is already kept.", { invoiceId: kept.id });
+        // The agent's reading is checked against the email itself: every date and amount passed must be in it.
+        const receivedAt = email.receivedAt && Number.isFinite(Date.parse(email.receivedAt)) ? new Date(email.receivedAt).toISOString() : at;
+        const raw = `${email.subject}\n${email.body}`;
+        const dates = new Set(noticeDates(raw, receivedAt, this.timeZone()));
+        const missing = lines.filter((line) => !dates.has(line.date)).map((line) => line.date);
+        if (missing.length > 0) return fail(`The email doesn't name ${missing.join(", ")}. Pass only the service dates the invoice bills, as it gives them.`);
+        const amounts = new Set(moneyAmounts(raw));
+        const notFound = [...lines.map((line) => line.cents), input.totalCents!].filter((cents) => !amounts.has(cents));
+        if (notFound.length > 0) return fail("An amount you passed isn't in the email. Pass each line's amount and the total exactly as the invoice gives them.");
+        record = {
+          type: "invoice",
+          id,
+          at,
+          proId: pro.id,
+          source: "email",
+          email: { from: cleanNoticeText(email.from, codes).slice(0, 300), subject: cleanNoticeText(email.subject, codes), receivedAt, ...(messageId ? { messageId, messageIdHash: messageIdHash! } : {}), bodyHash, body, sender: verdict === "pass" ? "pass" : "unknown" },
+          ...(reference ? { reference } : {}),
+          totalCents: input.totalCents!,
+          lines,
+        };
+      }
+      appendInvoiceLine(this.root, record);
+      const match = this.invoiceMatches(file).find((entry) => entry.invoice.id === id)!.match;
+      const view = this.invoiceView(file, match);
+      return ok({ kept: true, ...view, next: match.ready ? "Tell the host it checks out. When they say they paid it, call mark_invoice_paid." : "Tell the host tellHost before they pay. list_invoices checks it again later: a camera count or a DONE that comes in can change a line." });
+    });
+  }
+
+  /** The kept invoices, matched again now: unpaid ones by default, or one by id. Read-only. */
+  listInvoices(input: { invoiceId?: string; all?: true }): Promise<FixerReply> {
+    return this.guarded(input, () => {
+      const file = this.read();
+      const off = this.inactive(file);
+      if (off) return off;
+      if (!this.visitsOn() || !this.invoicesOn()) return fail("Invoice checks aren't on for this account.");
+      const matches = this.invoiceMatches(file).filter(({ invoice, match }) => (input.invoiceId ? invoice.id === input.invoiceId : input.all || !match.paidAt));
+      if (input.invoiceId && matches.length === 0) return fail("There's no invoice with that id.");
+      return ok({ invoices: matches.map(({ match }) => this.invoiceView(file, match)), sends: false });
+    });
+  }
+
+  /** The host's own record that they paid an invoice. A two-call yes that names any visit that doesn't check out. Pays nothing. */
+  markInvoicePaid(input: { invoiceId?: string; confirmation?: string }): Promise<FixerReply> {
+    return this.guarded(input, () => {
+      const file = this.read();
+      const off = this.inactive(file);
+      if (off) return off;
+      if (!this.visitsOn() || !this.invoicesOn()) return fail("Invoice checks aren't on for this account.");
+      const entry = this.invoiceMatches(file).find(({ invoice }) => invoice.id === input.invoiceId);
+      if (!entry) return fail("There's no invoice with that id. Call list_invoices.");
+      if (entry.match.paidAt) return ok({ paid: true, already: true, paidAt: entry.match.paidAt });
+      const question = invoicePaidQuestion({ proName: this.proNameOf(file, entry.invoice.proId), match: entry.match });
+      const unverified = entry.match.lines.filter((line) => line.status !== "verified" || line.overCents !== undefined).map((line) => line.date);
+      const gate = this.confirm("fixer-invoice-paid", entry.invoice.id, tokenHash(JSON.stringify(unverified)), input.confirmation, question);
+      if (gate !== "go") return gate;
+      const at = this.deps.now().toISOString();
+      appendInvoiceLine(this.root, { type: "paid", invoiceId: entry.invoice.id, at, ...(unverified.length ? { unverified } : {}) });
+      return ok({ paid: true, invoiceId: entry.invoice.id, paidAt: at });
+    });
+  }
+
   /** The host says the guests have left: today counts as cleared for every job's checkout-day check, even one opened later today. */
   guestsLeft(input: { confirmed?: true }): Promise<FixerReply> {
     return this.guarded(input, () => {
@@ -3398,7 +3667,7 @@ export class FixerDesk {
     const item = job.source === "upkeep" ? file.upkeep.find((entry) => entry.id === job.sourceRef) : undefined;
     if (item) item.lastDoneAt = at;
     if (!pro?.preferredFor.some((entry) => entry.trade === job.trade)) job.preferredAsked = { at };
-    if (!job.photos.some((photo) => photo.from === "pro")) notes.push(this.news(job, "no-photos", noPhotosNews({ proName: this.bookedName(file, job) })));
+    if (job.booking?.access !== "outside" && !job.photos.some((photo) => photo.from === "pro")) notes.push(this.news(job, "no-photos", noPhotosNews({ proName: this.bookedName(file, job) })));
   }
 
   /** The agent's or host's word that the pro finished, with the amount when known. */

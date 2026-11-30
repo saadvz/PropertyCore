@@ -1,6 +1,6 @@
 import { formatClockTime, formatWeekday, zonedParts } from "../core/timezone";
 import type { BookingHold } from "./gate";
-import type { Trade } from "./store";
+import type { Trade, VisitAccess } from "./store";
 
 /**
  * Every line Fixer Core says in words, one function or constant each, so a design pass can swap them.
@@ -62,7 +62,7 @@ export function bookingQuestion(f: {
   until: string;
   timeZone: string;
   estimateCents?: number;
-  access: "code" | "host";
+  access: VisitAccess;
   holds?: readonly BookingHold[];
   costLineCents?: number;
   /** One more sentence after the holds, such as the urgent visit's. */
@@ -72,7 +72,7 @@ export function bookingQuestion(f: {
   const end = sameDay ? hourOf(f.until, f.timeZone) : `${formatWeekday(new Date(f.until), f.timeZone)} ${hourOf(f.until, f.timeZone)}`;
   const when = `${formatWeekday(new Date(f.from), f.timeZone)} ${hourOf(f.from, f.timeZone)} to ${end}`;
   const about = f.estimateCents === undefined ? "" : `, about ${shortDollars(f.estimateCents)}`;
-  const tail = f.access === "host" ? "you'll let them in?" : "let them in with the door code?";
+  const tail = f.access === "host" ? "you'll let them in?" : f.access === "outside" ? "they work outside, with no door code?" : "let them in with the door code?";
   const holds = holdSentences({ holds: f.holds ?? [], ...(f.costLineCents !== undefined ? { costLineCents: f.costLineCents } : {}) });
   return `${f.proName} can come ${when}${about}. ${holds}${f.extra ?? ""}Book it and ${tail}`;
 }
@@ -451,10 +451,15 @@ export function scheduleWords(schedule: { kind: string; days?: number; monthlyOn
   return "on its schedule";
 }
 
-export function standingQuestion(f: { what: string; proName: string; schedule: string; firstDate?: string; from: string; until: string; access: "code" | "host"; usualCents?: number }): string {
-  const access = f.access === "code" ? "They'll get their own door code for each visit." : "You'll let them in.";
+export function standingQuestion(f: { what: string; proName: string; schedule: string; firstDate?: string; from: string; until: string; access: VisitAccess; usualCents?: number; texts?: boolean; camera?: string }): string {
   const price = f.usualCents !== undefined ? ` It's usually about ${shortDollars(f.usualCents)}; anything more waits for your OK.` : "";
   const first = f.firstDate ? `, starting ${dayLabel(f.firstDate)}` : "";
+  if (f.access === "outside") {
+    // An outdoor visit (#239): the schedule makes each visit, and the cameras check it.
+    const told = f.texts ? ` I'll text ${f.proName} each date, and they can pick another time.` : "";
+    return `Want me to book ${f.what.toLowerCase()} with ${f.proName} on its own, ${f.schedule}${first}, between ${hoursText(f.from, f.until).replace(" to ", " and ")}? They work outside and never get a door code.${told} After each visit I'll check the ${f.camera ?? "outdoor"} camera for someone there in those hours, and tell you at the end of the day if nobody was seen. You won't be asked each time.${price}`;
+  }
+  const access = f.access === "code" ? "They'll get their own door code for each visit." : "You'll let them in.";
   return `Want me to book ${f.what.toLowerCase()} with ${f.proName} on its own, ${f.schedule}${first}, between ${hoursText(f.from, f.until).replace(" to ", " and ")}? When it's due, I'll text ${f.proName} the date, and they'll confirm or pick another time. ${access} You won't be asked each time.${price}`;
 }
 
@@ -466,12 +471,17 @@ export function vendorProposal(f: { proName: string; what: string; street: strin
   return `Hi ${firstName(f.proName)}, ${f.what.toLowerCase()} at ${f.street} is due. Can you come ${f.when}? Reply YES, or send another day and time.`;
 }
 
-export function vendorConfirmed(f: { when: string; access: "code" | "host" }): string {
-  return `Thanks, see you ${f.when}. ${f.access === "code" ? "You'll get your door code by text shortly before the visit starts." : "The host will let you in."}`;
+/** What a pro is told about getting in: their code by text, the host, or (#239) nothing to get into. */
+function accessLine(access: VisitAccess): string {
+  return access === "code" ? "You'll get your door code by text shortly before the visit starts." : access === "outside" ? "No door code is needed: the work is outside." : "The host will let you in.";
 }
 
-export function vendorMoved(f: { when: string; access: "code" | "host" }): string {
-  return `Done, you're moved to ${f.when}. ${f.access === "code" ? "You'll get your door code by text shortly before the visit starts." : "The host will let you in."}`;
+export function vendorConfirmed(f: { when: string; access: VisitAccess }): string {
+  return `Thanks, see you ${f.when}. ${accessLine(f.access)}`;
+}
+
+export function vendorMoved(f: { when: string; access: VisitAccess }): string {
+  return `Done, you're moved to ${f.when}. ${accessLine(f.access)}`;
 }
 
 export const VENDOR_ASKING_HOST = "Thanks, I'll check that time with the host and text you back.";
@@ -557,11 +567,11 @@ export function confirmAskText(f: { proName: string; what: string; street: strin
   return `Hi ${firstName(f.proName)}, you're booked at ${f.street} (${f.what.toLowerCase()}) for ${f.span}. Reply YES to confirm.`;
 }
 
-export function confirmThanks(f: { access: "code" | "host" }): string {
-  return `Thanks, you're confirmed. ${f.access === "code" ? "You'll get your door code by text shortly before the visit starts." : "The host will let you in."}`;
+export function confirmThanks(f: { access: VisitAccess }): string {
+  return `Thanks, you're confirmed. ${accessLine(f.access)}`;
 }
 
-export function confirmedNews(f: { proName: string; span: string; access: "code" | "host" }): string {
+export function confirmedNews(f: { proName: string; span: string; access: VisitAccess }): string {
   return `${f.proName} confirmed ${f.span} by text.${f.access === "code" ? " Their door code goes on the lock now, for the visit's hours only." : ""}`;
 }
 

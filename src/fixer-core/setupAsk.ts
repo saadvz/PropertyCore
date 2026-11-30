@@ -65,6 +65,8 @@ const TRADE_LABELS: Record<Trade, string> = {
   "pest-control": "Pest control",
   appliance: "Appliance repair",
   locksmith: "Locksmith",
+  lawn: "Lawn care",
+  pool: "Pool service",
 };
 
 /** The pros, in two cards: Grok's choice card shows only a few options, so each has at most five. */

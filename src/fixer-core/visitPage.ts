@@ -60,6 +60,7 @@ const COPY = {
   crewHours: "The door code shows only during the crew's workday hours. Come back then.",
   codeOver: "The visit's time is up, so the door code no longer shows.",
   hostLetsIn: "The host will let you in.",
+  outside: "No door code is needed: the work is outside.",
   codeRefused: "The door code can't be shown. Ask the host to let you in.",
   codeWaiting: "Your code is waiting for the host's OK. Try again in a few minutes.",
   notConfirmed: "Your visit isn't confirmed yet, so there's no door code. Check with the host.",
@@ -247,12 +248,12 @@ function visitPage(view: VisitView, nonce: string): string {
   if (view.estimateCents !== undefined) lines.push(`<p class="hint">Estimate: ${escape(dollars(view.estimateCents))}</p>`);
   if (view.raised) lines.push(`<p class="hint">New price: ${escape(dollars(view.raised.cents))}${view.raised.waiting ? ", waiting for the host's answer" : ""}.</p>`);
   if (view.phase === "before") {
-    lines.push(`<p>${escape(view.access === "host" ? COPY.hostLetsIn : COPY.codeSoon)}</p>`);
+    lines.push(`<p>${escape(view.access === "host" ? COPY.hostLetsIn : view.access === "outside" ? COPY.outside : COPY.codeSoon)}</p>`);
     return shell(lines.join("\n      "), nonce, "");
   }
   lines.push(
-    view.access === "host"
-      ? `<p>${escape(COPY.hostLetsIn)}</p>`
+    view.access !== "code"
+      ? `<p>${escape(view.access === "outside" ? COPY.outside : COPY.hostLetsIn)}</p>`
       : view.phase === "after"
         ? `<p>${escape(COPY.codeOver)}</p>`
         : `<section>

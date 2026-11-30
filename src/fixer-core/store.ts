@@ -15,7 +15,7 @@ import type { GuestAnswer } from "./urgentVisit";
 
 export const FIXER_FILE = "fixer.json";
 
-export const TRADES = ["plumbing", "hvac", "electrical", "handyman", "gutters", "pest-control", "appliance", "locksmith"] as const;
+export const TRADES = ["plumbing", "hvac", "electrical", "handyman", "gutters", "pest-control", "appliance", "locksmith", "lawn", "pool"] as const;
 export type Trade = (typeof TRADES)[number];
 
 export function isTrade(value: unknown): value is Trade {
@@ -67,13 +67,20 @@ export interface Upkeep {
   standing?: StandingYes;
 }
 
+/**
+ * How a pro gets to the work: their own door code, the host lets them in, or (#239) outdoor work with no way in at all.
+ * An "outside" visit never has a code, a code text, a code ask or a code on the page.
+ */
+export type VisitAccess = "code" | "host" | "outside";
+
 export interface StandingYes {
   /** A saved pro with a phone who texts on the line. */
   proId: string;
   /** Usual local hours, "HH:MM", the same day, at most 4 hours apart. */
   from: string;
   until: string;
-  access: "code" | "host";
+  /** "outside": the vendor works outdoors and never comes in (#239). No door code; the visit is checked on the outdoor cameras. */
+  access: VisitAccess;
   /** The usual price: a higher one waits for the host. */
   usualCents?: number;
   /** The host's two-call yes. */
@@ -146,7 +153,7 @@ export interface Booking {
   from: string;
   until: string;
   estimateCents?: number;
-  access: "code" | "host";
+  access: VisitAccess;
   heldFor?: ("cost" | "no-estimate" | "outside-window" | "overlaps-stay")[];
   hostYes?: { at: string };
   /** The visit page's token hash; a new one on every rebook, extend or cancel. */
@@ -247,7 +254,11 @@ export interface Job {
   picked: string[];
   contacts: Contact[];
   booking?: Booking;
-  done?: { at: string; by: "pro-page" | "pro-text" | "agent" | "host"; note?: string };
+  /**
+   * "schedule": an outdoor visit (#239) nobody said DONE for, closed at the end of its day so the next one can come due.
+   * It never says the work was done; the visit's camera check does, as support.
+   */
+  done?: { at: string; by: "pro-page" | "pro-text" | "agent" | "host" | "schedule"; note?: string };
   cost?: { cents: number; by: "pro" | "agent" | "host"; at: string; note?: string };
   /** What the host has been told, once each. `text` is the line, never a code. */
   news: { kind: string; at: string; text?: string; toldAt?: string }[];

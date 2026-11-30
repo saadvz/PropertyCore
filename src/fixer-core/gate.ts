@@ -1,4 +1,4 @@
-import { tokenHash, type Booking, type Job, type Pro } from "./store.js";
+import { tokenHash, type Booking, type Job, type Pro, type VisitAccess } from "./store.js";
 import { insideWindow, type VisitWindow } from "./window.js";
 
 /**
@@ -58,7 +58,7 @@ export function bookingFingerprint(b: {
   from: string;
   until: string;
   estimateCents?: number;
-  access: "code" | "host";
+  access: VisitAccess;
   cleaningOrder?: string;
 }): string {
   return tokenHash(JSON.stringify([b.proId, b.from, b.until, b.estimateCents ?? null, b.access, b.cleaningOrder ?? null]));
@@ -99,7 +99,8 @@ export function accessCheck(input: {
   if (!booking.hostYes) return { ok: false, reason: "no-yes" };
   // A routine vendor's visit opens only once the vendor confirmed it (#237).
   if (booking.vendor && !booking.vendor.confirmedAt) return { ok: false, reason: "no-yes" };
-  if (booking.access === "host") return { ok: false, reason: "host-access" };
+  // The host lets them in, or (#239) the work is outside: no code either way.
+  if (booking.access !== "code") return { ok: false, reason: "host-access" };
   // Every pro's code waits for their yes on record (#243 ruling).
   if (!visitConfirmed(booking)) return { ok: false, reason: "not-confirmed" };
   if (!pro?.reach.phone) return { ok: false, reason: "no-phone" };
