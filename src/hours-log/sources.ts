@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { dollarsText, type PayRecord } from "../cleaner-core/payments";
 import { FIXER_FILE, readFixer, type FixerFile } from "../fixer-core/store";
 import { readHubFile, type Stay } from "../hub/store";
-import { effectiveSeen, PACKAGES_FILE, readPackages, supplyKey, type PackagesFile } from "../package-arrivals/store";
+import { deliveryKey, effectiveSeen, isNoticeId, noticeOrders, PACKAGES_FILE, readPackages, type PackagesFile } from "../package-arrivals/store";
+import { CARRIER_NAMES } from "../package-arrivals/carrierEmail";
 import { readSupply, SUPPLY_FILE, type SupplyFile } from "../supply-core/store";
 import { buildVisits, type VisitRecord } from "../visits/derive";
 import { codePerson, type CodeNames, type LockConnectionEvent, type LockEvent } from "../visits/events";
@@ -436,16 +437,19 @@ export const packageRows: RowSource = (records) => {
   if (!supply) return [];
   const out: RowFact[] = [];
   const itemName = (id: string) => supply.items.find((item) => item.id === id)?.name ?? "an item";
-  for (const order of supply.orders) {
+  // Supply Core's orders, and the packages carrier notices in the host's email added (#241).
+  for (const order of [...supply.orders, ...(records.packages ? noticeOrders(records.packages) : [])]) {
     if (order.status !== "placed" && order.status !== "delivered") continue;
     // Only deliveries package arrivals registered: an older delivered order adds no row to a confirmed month.
-    const arrival = records.packages?.arrivals[supplyKey(order.id)];
+    const arrival = records.packages?.arrivals[deliveryKey(order.id)];
     if (!arrival) continue;
     const seen = effectiveSeen(order, arrival);
     if (!seen) continue;
     const lines = order.items.map((line) => `${itemName(line.itemId)} x${line.qty}`).join(", ");
     const what = `the package from ${order.store}${lines ? `: ${lines}` : ""}`;
-    const ref = `Supply Core order ${order.id}`;
+    const notice = isNoticeId(order.id) ? records.packages?.notices?.[order.id] : undefined;
+    // A carrier's package is named by its carrier and the end of its tracking number, never the whole number.
+    const ref = notice ? `${CARRIER_NAMES[notice.carrier]} package ending ${notice.tracking.slice(-4)}` : `Supply Core order ${order.id}`;
     out.push({ kind: "package-drop", actor: "system", log: "property-core", participant: "Property Core", at: seen.at, task: `Package delivered from ${order.store}${lines ? `: ${lines}` : ""}`, reference: `${ref}, seen by ${seen.how}`, onSite: false, timing: "system" });
     const visit = arrival?.visit;
     const inside = arrival?.broughtIn;
