@@ -5,10 +5,10 @@ import { cameraCounts, codePerson, type CameraEvent, type CodeNames, type LockEv
 /**
  * Visit records (#237), derived from the raw log by a pure function. Records are never saved: the same lines always
  * give the same records, and a rule change is a new derivation, not a rewrite. `RULES` names this derivation:
- * 2 reads camera sightings beside DONE and the lock.
+ * 2 reads camera sightings beside DONE and the lock; 3 adds the outdoor visit's camera check (#239).
  */
 
-export const RULES = 2;
+export const RULES = 3;
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -31,6 +31,11 @@ export const LOCK_AFTER_DONE_MS = HOUR;
 /** A person seen on a camera this long before DONE, to this long after, supports the departure. The lock's own numbers. */
 export const CAMERA_BEFORE_DONE_MS = LOCK_BEFORE_DONE_MS;
 export const CAMERA_AFTER_DONE_MS = LOCK_AFTER_DONE_MS;
+/** An outdoor visit (#239) is checked on the cameras from this long before its window to this long after. */
+export const OUTDOOR_BEFORE_MS = HOUR;
+export const OUTDOOR_AFTER_MS = HOUR;
+/** The most sightings an outdoor check lists. */
+const MAX_OUTDOOR_SEEN = 20;
 /** Lock events this recent count as a connected lock, when no connection event says otherwise. */
 export const LOCK_RECENT_MS = 7 * 24 * HOUR;
 
@@ -68,12 +73,57 @@ export interface Departure {
   camera?: DepartureSighting;
 }
 
+/**
+ * An outdoor visit's camera check (#239). The scheduled window makes the visit; the cameras are the only thing that
+ * can say someone was there, and they can't say who. So "seen" supports the visit and nothing else confirms it.
+ * Nobody seen is weaker evidence than someone seen: Ring keeps no video for some motion events, and a camera can miss
+ * a person at the far side of a yard.
+ *
+ * - "seen": a person on one of the property's picked cameras from an hour before the window to an hour after.
+ * - "waiting": nobody seen yet, and the day isn't over.
+ * - "camera-off": nobody seen, and a camera was offline in that span.
+ * - "no-video": nobody seen, and the camera noted motion in that span that it kept no video for, or that couldn't be
+ *   counted, so it can't tell whether anyone was there.
+ * - "not-seen": the cameras were read, and nobody was seen in any event they recorded.
+ * - "no-camera": the account's cameras aren't read.
+ */
+export type OutdoorResult = "seen" | "waiting" | "camera-off" | "no-video" | "not-seen" | "no-camera";
+
+export interface OutdoorCheck {
+  result: OutdoorResult;
+  /** The span read. */
+  from: string;
+  until: string;
+  /** The local midnight after the window: from then the check is final. */
+  finalAt: string;
+  final: boolean;
+  /** People seen in the span, oldest first, at most 20. */
+  seen: DepartureSighting[];
+  /**
+   * From the first person seen to the last, in minutes, with two sightings or more: about how long someone was there,
+   * as far as the cameras saw. It's a span of sightings, not time on site: nobody is seen arriving or leaving.
+   */
+  seenMinutes?: number;
+  /** The last person seen, when it isn't the first. */
+  lastSeen?: DepartureSighting;
+  /** Motion events in the span with no video kept or no count: nobody can say whether anyone was in them. */
+  noVideo: number;
+  /** Motion events in the span that were counted, with nobody in them. */
+  empty: number;
+  /** Cameras offline at some point in the span, by name. */
+  offline?: string[];
+  /** Other visits expected in the same span: a person seen may be one of them. */
+  alsoExpected?: string[];
+}
+
 export type VisitFlag =
   | { kind: "late"; at: string }
   | { kind: "at-risk"; at: string }
   | { kind: "no-show"; at: string }
   | { kind: "no-done"; at: string }
-  | { kind: "not-ready"; at: string; why: NotReadyReason[] };
+  | { kind: "not-ready"; at: string; why: NotReadyReason[] }
+  /** An outdoor visit whose day ended with nobody seen on the cameras (#239), whatever the reason. */
+  | { kind: "not-seen"; at: string; result: OutdoorResult };
 
 export type NotReadyReason = "not-done" | "visit-over-check-in" | "not-locked";
 
@@ -89,6 +139,8 @@ export interface VisitRecord {
   flags: VisitFlag[];
   /** Completed-service notices kept for this visit (#237), by hash. Evidence only: they never set a time. */
   notices?: string[];
+  /** An outdoor visit's camera check (#239). Only on kind "outdoor". */
+  outdoor?: OutdoorCheck;
   /** When it's late (expected plus the grace), at risk, and checked for readiness. */
   times: { lateAt: string; atRiskAt?: string; readyAt?: string };
   rules: number;
@@ -160,6 +212,13 @@ export function lockConnected(events: readonly VisitEvent[], until: number): boo
   return events.some((event) => event.type === "lock" && ms(event.at) <= until + 24 * HOUR && ms(event.at) >= until - LOCK_RECENT_MS);
 }
 
+/** Local midnight at the end of the instant's day. */
+function nextDayStart(at: string, timeZone: string): number {
+  const d = localDateOf(new Date(at), timeZone);
+  const next = new Date(Date.UTC(d.year, d.month - 1, d.day + 1));
+  return ms(zonedInstant(next.toISOString().slice(0, 10), "00:00", timeZone));
+}
+
 /** The range an unlock counts as this visit's arrival: a cleaner may come any time that day, a pro from an hour early. */
 function arrivalRange(window: WindowEvent, timeZone: string): [number, number] {
   const start = window.kind === "cleaning" ? Math.min(dayStart(window.from, timeZone), ms(window.from) - EARLY_MS) : ms(window.from) - EARLY_MS;
@@ -197,6 +256,40 @@ function peopleSeen(events: readonly VisitEvent[]): CameraEvent[] {
     .sort((a, b) => ms(a.at) - ms(b.at) || a.id.localeCompare(b.id));
 }
 
+/** Motion events no count of ours has and no person label: the camera kept no video, or the count never came. */
+function motionUnread(events: readonly VisitEvent[]): { unread: CameraEvent[]; empty: CameraEvent[] } {
+  const counts = cameraCounts(events);
+  const unread: CameraEvent[] = [];
+  const empty: CameraEvent[] = [];
+  for (const event of events) {
+    if (event.type !== "camera" || event.kind !== "motion") continue;
+    // A package drop is its own label, never someone working outside.
+    if ((event.label ?? "").toLowerCase() === "package_delivery") continue;
+    const count = counts.get(event.id);
+    if (count) {
+      if (count.people === 0) empty.push(event);
+    } else if (!PERSON_LABELS.has((event.label ?? "").toLowerCase())) unread.push(event);
+  }
+  return { unread, empty };
+}
+
+/** Each camera's offline spans, from its own offline and online lines. An open span runs on. */
+function cameraOffline(events: readonly VisitEvent[]): { device: string; from: number; until: number }[] {
+  const lines = events.filter((event): event is CameraEvent => event.type === "camera" && (event.kind === "offline" || event.kind === "online")).sort((a, b) => ms(a.at) - ms(b.at));
+  const open = new Map<string, { device: string; from: number }>();
+  const spans: { device: string; from: number; until: number }[] = [];
+  for (const line of lines) {
+    const started = open.get(line.deviceId);
+    if (line.kind === "offline" && !started) open.set(line.deviceId, { device: line.device, from: ms(line.at) });
+    else if (line.kind === "online" && started) {
+      spans.push({ ...started, until: ms(line.at) });
+      open.delete(line.deviceId);
+    }
+  }
+  for (const started of open.values()) spans.push({ ...started, until: Infinity });
+  return spans;
+}
+
 function median(values: readonly number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
@@ -212,6 +305,8 @@ export function buildVisits(events: readonly VisitEvent[], context: DeriveContex
   const unlocks = locks.filter((lock) => lock.action === "unlock");
   const outsideLocks = locks.filter((lock) => lock.action === "lock" && lock.side !== "inside");
   const sightings = context.cameras === true ? peopleSeen(events) : [];
+  const unread = context.cameras === true ? motionUnread(events) : { unread: [], empty: [] };
+  const offline = context.cameras === true ? cameraOffline(events) : [];
   /**
    * The last person seen close to `anchor` (a DONE, or a crew day's last lock from outside): after the arrival,
    * and before the next unlock or the next check-in, when a person outside is more likely someone coming in.
@@ -232,12 +327,15 @@ export function buildVisits(events: readonly VisitEvent[], context: DeriveContex
     const from = ms(window.from);
     const until = ms(window.until);
     const lock = lockConnected(events, until);
+    // An outdoor visit (#239) has no code and never comes in: no unlock is theirs, and no lock rule reads it.
+    const outdoorKind = window.kind === "outdoor";
+    const useLock = lock && !outdoorKind;
     const [rangeStart, rangeEnd] = arrivalRange(window, timeZone);
 
     // Arrival: the person's own code first; else an unnamed or shared code when only this visit was open; else
     // their own words or the visit page.
     let arrival: Arrival | undefined;
-    if (lock) {
+    if (useLock) {
       const own = unlocks.find((u) => ms(u.at) >= rangeStart && ms(u.at) <= rangeEnd && isOwnCode(window, u, codeNames));
       if (own) arrival = { at: own.at, source: "lock", eventId: own.id };
       else {
@@ -281,9 +379,9 @@ export function buildVisits(events: readonly VisitEvent[], context: DeriveContex
       !cameras ? { cameraCheck: "no-camera" } : sighting ? { cameraCheck: "seen", camera: sighting } : { cameraCheck: "none" };
     if (done) {
       const doneAt = ms(done.at);
-      const near = lock ? outsideLocks.find((l) => ms(l.at) >= doneAt - LOCK_BEFORE_DONE_MS && ms(l.at) <= doneAt + LOCK_AFTER_DONE_MS) : undefined;
+      const near = useLock ? outsideLocks.find((l) => ms(l.at) >= doneAt - LOCK_BEFORE_DONE_MS && ms(l.at) <= doneAt + LOCK_AFTER_DONE_MS) : undefined;
       const sighting = cameras ? sightingNear(doneAt, arrivedMs, windowCheckIn) : undefined;
-      const lockCheck = lock ? "none" : "no-lock";
+      const lockCheck = useLock ? "none" : "no-lock";
       departure = near
         ? { at: near.at, source: done.source, eventId: near.id, doneAt: done.at, lockCheck: "matched", timeFrom: "lock", ...support(sighting) }
         : sighting
@@ -303,9 +401,28 @@ export function buildVisits(events: readonly VisitEvent[], context: DeriveContex
     const atRiskAt = window.kind === "cleaning" && checkIn !== undefined ? checkIn - cleanMinutes * MINUTE - AT_RISK_BUFFER_MS : undefined;
     const readyAt = window.kind === "cleaning" && checkIn !== undefined ? checkIn - (window.sameDay ? SAME_DAY_READY_LEAD_MS : READY_LEAD_MS) : undefined;
 
-    // Flags only with a lock: a property without one keeps today's behavior.
+    // Flags only with a lock: a property without one keeps today's behavior. An outdoor visit's come from its cameras.
     const flags: VisitFlag[] = [];
-    if (lock) {
+    let outdoor: OutdoorCheck | undefined;
+    if (outdoorKind) {
+      const spanFrom = from - OUTDOOR_BEFORE_MS;
+      const spanUntil = until + OUTDOOR_AFTER_MS;
+      const finalAt = nextDayStart(window.until, timeZone);
+      const final = now >= finalAt;
+      const inSpan = (event: { at: string }) => ms(event.at) >= spanFrom && ms(event.at) <= spanUntil;
+      const all = sightings.filter(inSpan).map((s) => ({ at: s.at, device: s.device, eventId: s.id }));
+      const seen = all.slice(0, MAX_OUTDOOR_SEEN);
+      const lastSeen = all.length > 1 ? all.at(-1)! : undefined;
+      const seenMinutes = lastSeen ? Math.round((ms(lastSeen.at) - ms(all[0]!.at)) / MINUTE) : undefined;
+      const noVideo = unread.unread.filter(inSpan).length;
+      const empty = unread.empty.filter(inSpan).length;
+      const off = [...new Set(offline.filter((span) => span.from <= spanUntil && span.until >= spanFrom).map((span) => span.device))];
+      const alsoExpected = windows.filter((w) => w.visit !== window.visit && ms(w.from) < spanUntil && ms(w.until) > spanFrom).map((w) => w.who.name);
+      const result: OutdoorResult =
+        context.cameras !== true ? "no-camera" : seen.length > 0 ? "seen" : !final ? "waiting" : off.length > 0 ? "camera-off" : noVideo > 0 ? "no-video" : "not-seen";
+      outdoor = { result, from: iso(spanFrom), until: iso(spanUntil), finalAt: iso(finalAt), final, seen, ...(lastSeen ? { lastSeen, seenMinutes } : {}), noVideo, empty, ...(off.length ? { offline: off } : {}), ...(alsoExpected.length ? { alsoExpected } : {}) };
+      if (final && result !== "seen") flags.push({ kind: "not-seen", at: iso(finalAt), result });
+    } else if (lock) {
       const arrivedAt = arrival ? ms(arrival.at) : undefined;
       if (arrivedAt !== undefined ? arrivedAt > lateAt : now >= lateAt) flags.push({ kind: "late", at: iso(arrivedAt !== undefined ? arrivedAt : lateAt) });
       if (atRiskAt !== undefined && (arrivedAt !== undefined ? arrivedAt > atRiskAt : now >= atRiskAt)) flags.push({ kind: "at-risk", at: iso(atRiskAt) });
@@ -333,12 +450,13 @@ export function buildVisits(events: readonly VisitEvent[], context: DeriveContex
       kind: window.kind,
       who: window.who,
       window: { from: window.from, until: window.until, expectedAt: window.expectedAt, sameDay: window.sameDay, ...(window.checkIn ? { checkIn: window.checkIn } : {}) },
-      lock,
+      lock: useLock,
       ...(arrival ? { arrival } : {}),
       ...(departure ? { departure } : {}),
       ...(minutes !== undefined ? { minutes } : {}),
       flags,
       ...(notices.length > 0 ? { notices } : {}),
+      ...(outdoor ? { outdoor } : {}),
       times: { lateAt: iso(lateAt), ...(atRiskAt !== undefined ? { atRiskAt: iso(atRiskAt) } : {}), ...(readyAt !== undefined ? { readyAt: iso(readyAt) } : {}) },
       rules: RULES,
     });

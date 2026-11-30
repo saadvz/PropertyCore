@@ -10,6 +10,7 @@ import { buildVisits, type VisitRecord } from "./derive";
 import type { CodePerson } from "./events";
 import { visitLogFor } from "./store";
 import { clockText } from "./wording";
+import { outdoorCheckSentence } from "../fixer-core/outdoorTexts";
 
 /**
  * Visit records for one property (#237): list the records, the log's health, and whose each lock code is. It reads
@@ -91,6 +92,7 @@ export class VisitDesk {
       ...(visit.departure ? { departure: { ...visit.departure, local: local(visit.departure.at), ...(visit.departure.camera ? { camera: { ...visit.departure.camera, local: local(visit.departure.camera.at) } } : {}) } } : {}),
       ...(visit.minutes !== undefined ? { minutes: visit.minutes } : {}),
       flags: visit.flags.map((flag) => flag.kind),
+      ...(visit.outdoor ? { outdoor: { result: visit.outdoor.result, final: visit.outdoor.final, seen: visit.outdoor.seen.map((s) => ({ ...s, local: local(s.at) })), ...(visit.outdoor.seenMinutes !== undefined ? { seenMinutes: visit.outdoor.seenMinutes } : {}), noVideo: visit.outdoor.noVideo, ...(visit.outdoor.offline ? { offline: visit.outdoor.offline } : {}), sentence: outdoorCheckSentence(visit.outdoor, timeZone) } } : {}),
       rules: visit.rules,
     };
   }

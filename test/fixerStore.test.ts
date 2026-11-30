@@ -59,8 +59,9 @@ describe("fixer.json", () => {
 });
 
 describe("ids and tokens", () => {
-  it("knows the eight trades", () => {
-    expect(TRADES).toHaveLength(8);
+  it("knows the ten trades", () => {
+    expect(TRADES).toHaveLength(10);
+    expect(isTrade("lawn")).toBe(true);
     expect(isTrade("plumbing")).toBe(true);
     expect(isTrade("pest-control")).toBe(true);
     expect(isTrade("cleaning")).toBe(false);
