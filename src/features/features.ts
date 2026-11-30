@@ -9,7 +9,7 @@ import { cameraTokenKey } from "../cameras/accounts";
  * Background-only recording isn't here: the visit log is always written, because it only records and sends nothing.
  */
 
-export const FEATURES = ["visits", "hours", "stay-check", "guest-messages", "packages", "oversight", "booking-platforms", "locks", "guest-codes", "cameras", "bots"] as const;
+export const FEATURES = ["visits", "hours", "stay-check", "guest-messages", "packages", "oversight", "booking-platforms", "locks", "guest-codes", "cameras", "bots", "outdoor", "invoices"] as const;
 
 export type Feature = (typeof FEATURES)[number];
 
@@ -26,6 +26,8 @@ export const FEATURE_INFO: Record<Feature, { title: string; covers: string }> = 
   "guest-codes": { title: "Guest codes", covers: "Each stay's own code and leases. Needs Connected locks on for this account." },
   cameras: { title: "Cameras", covers: "The Ring camera connection and its tools. Needs CAMERA_TOKEN_KEY and the three RING_* secrets on the service." },
   bots: { title: "Separate bots", covers: "A Grok bot for each of Cleaner Core, Supply Core and Fixer Core, managed by the Property Core bot." },
+  outdoor: { title: "Outdoor visits", covers: "Routine vendors who work outside with no door code (lawn care and the like), checked on the outdoor cameras, and the end-of-day note when nobody was seen. Needs Visit records and Cameras on for this account." },
+  invoices: { title: "Invoice checks", covers: "save_invoice, list_invoices and mark_invoice_paid: each vendor invoice matched to the visits it bills before the host pays. Needs Visit records on for this account." },
 };
 
 export interface FeatureSwitch {
@@ -87,7 +89,7 @@ export function camerasConfigured(env: NodeJS.ProcessEnv): boolean {
   return Boolean(cameraTokenKey(env)) && set(env.RING_CLIENT_ID) && set(env.RING_CLIENT_SECRET) && set(env.RING_WEBHOOK_SECRET);
 }
 
-export type FeatureState = { on: true } | { on: false; why: "no-account" | "switch-off" | "emergency-off" | "no-credentials" | "needs-locks" };
+export type FeatureState = { on: true } | { on: false; why: "no-account" | "switch-off" | "emergency-off" | "no-credentials" | "needs-locks" | "needs-visits" | "needs-cameras" };
 
 /** Whether a feature is on for an account, and if not, why. `featureOn` is this, as a yes or no. */
 export function featureState(account: FeatureAccount | undefined, feature: Feature, env: NodeJS.ProcessEnv): FeatureState {
@@ -97,13 +99,17 @@ export function featureState(account: FeatureAccount | undefined, feature: Featu
   if (feature === "cameras" && !camerasConfigured(env)) return { on: false, why: "no-credentials" };
   if (account.features?.[feature]?.on !== true) return { on: false, why: "switch-off" };
   if (feature === "guest-codes" && !featureOn(account, "locks", env)) return { on: false, why: "needs-locks" };
+  // Outdoor visits and invoice checks read visit records; an outdoor visit is checked on the cameras (#239).
+  if ((feature === "outdoor" || feature === "invoices") && !featureOn(account, "visits", env)) return { on: false, why: "needs-visits" };
+  if (feature === "outdoor" && !featureOn(account, "cameras", env)) return { on: false, why: "needs-cameras" };
   return { on: true };
 }
 
 /**
  * The one rule: a feature is on for an account only when its own switch is on (off by default), the service's
  * FEATURES_OFF doesn't name it, and, for locks and cameras, the service has their credentials. Guest codes also need
- * connected locks on for the same account. One account's switch never reaches another's.
+ * connected locks on for the same account; invoice checks need visit records, and outdoor visits need visit records
+ * and cameras. One account's switch never reaches another's.
  */
 export function featureOn(account: FeatureAccount | undefined, feature: Feature, env: NodeJS.ProcessEnv): boolean {
   return featureState(account, feature, env).on;
