@@ -50,7 +50,8 @@ export interface MessageEvent {
   body?: string;
 }
 
-export type VisitKind = "cleaning" | "repair" | "crew-day";
+/** "outdoor": a routine vendor who works outside with no door code (#239). Its id is still `repair:<jobId>`. */
+export type VisitKind = "cleaning" | "repair" | "crew-day" | "outdoor";
 
 export interface VisitWho {
   role: "cleaner" | "pro";

@@ -79,7 +79,7 @@ export function cleanEvent(event: VisitEvent, redact: (text: string) => string =
     }
     case "visit-window": {
       if (!isId(event.visit) || !isTime(event.from) || !isTime(event.until) || !isTime(event.expectedAt)) return undefined;
-      if (event.kind !== "cleaning" && event.kind !== "repair" && event.kind !== "crew-day") return undefined;
+      if (event.kind !== "cleaning" && event.kind !== "repair" && event.kind !== "crew-day" && event.kind !== "outdoor") return undefined;
       if (Date.parse(event.until) <= Date.parse(event.from)) return undefined;
       if (event.checkIn !== undefined && !isTime(event.checkIn)) return undefined;
       const who = event.who;

@@ -79,7 +79,8 @@ export function fixerDue(derived: Derived, input: { now: Date; timeZone: string;
   const now = input.now.getTime();
   const out: FixerDue[] = [];
   for (const visit of derived.visits) {
-    if (visit.kind === "cleaning" || !visit.lock) continue;
+    // An outdoor visit (#239) is never "not in by the start": it has no lock to come through. Its end-of-day check is Fixer Core's.
+    if (visit.kind === "cleaning" || visit.kind === "outdoor" || !visit.lock) continue;
     if (visit.arrival || visit.departure) continue;
     if (now < ms(visit.times.lateAt) || now >= ms(visit.window.until)) continue;
     const jobId = jobOfVisit(visit.id);
