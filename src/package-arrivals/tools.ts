@@ -1,9 +1,10 @@
 import type { PackageDesk, PackageReply } from "./desk";
 import { MAX_BRING_IN_HOURS } from "./desk";
+import { CARRIER_NAMES, CARRIER_SENDERS } from "./carrierEmail";
 
 /** Package arrivals' tools (#241), as tools/list shows them. Each one takes `property` on the shared service. */
 
-const ORDER_ID = { type: "string", maxLength: 40, description: "The Supply Core order's id, from check_packages or check_supplies." };
+const ORDER_ID = { type: "string", maxLength: 40, description: "The delivery's orderId from check_packages: a Supply Core order's id, or a carrier package's, like ups:1Z999AA10123456784." };
 const TIME = { type: "string", maxLength: 40, description: "An ISO time, like 2026-11-17T15:00:00Z." };
 const PHONE = { type: "string", pattern: "^\\+\\d{8,15}$", description: "The person's phone as saved for this property, like +15555550111." };
 
@@ -59,10 +60,44 @@ const APPROVE = {
   inputSchema: { type: "object", properties: { orderId: ORDER_ID, confirmation: { type: "string", maxLength: 20 } }, required: ["orderId"], additionalProperties: false },
 };
 
+const SENDERS = Object.entries(CARRIER_SENDERS)
+  .map(([address, carrier]) => `${address} (${CARRIER_NAMES[carrier]})`)
+  .join(", ");
+
+const CARRIER = {
+  name: "read_carrier_email",
+  title: "Read a carrier's package email",
+  description:
+    `Reads one shipping or delivery email from a carrier that you fetched from the host's connected email, so the package is an expected delivery here: shipped, out for delivery, delivered, a missed delivery or a return. Look only for emails from exactly these senders: ${SENDERS}. Pass each one exactly as received, with its Message-ID, its received time and, when your mail connector shows it, its Authentication-Results header as email.authentication. Never pass a forwarded copy. A package going to another address, like the host's home, is refused and nothing is stored. When the email doesn't show this property's street or ZIP, the reply asks the host: pass thisProperty: true only after the host said the package is for this property. A delivered email marks the drop seen by tracking. Follow the reply's tell and next. It texts nobody.`,
+  inputSchema: {
+    type: "object",
+    properties: {
+      email: {
+        type: "object",
+        properties: {
+          from: { type: "string", maxLength: 500 },
+          subject: { type: "string", maxLength: 1000 },
+          body: { type: "string", maxLength: 50_000, description: "The plain-text body." },
+          messageId: { type: "string", maxLength: 500 },
+          receivedAt: { type: "string", maxLength: 40, description: "When it arrived, as an ISO time." },
+          authentication: { type: "string", maxLength: 4000, description: "The topmost Authentication-Results header, when your mail connector shows it." },
+        },
+        required: ["from", "subject", "body"],
+        additionalProperties: false,
+      },
+      thisProperty: { type: "boolean", description: "True only after the host said this package is for this property." },
+    },
+    required: ["email"],
+    additionalProperties: false,
+  },
+};
+
 export const PACKAGE_TOOLS: readonly Record<string, unknown>[] = [CHECK, SEEN, PLAN, INSIDE, SETTINGS];
 /** Listed only where connected locks are available on the service (#241). */
 export const BRING_IN_CODE_TOOLS: readonly Record<string, unknown>[] = [APPROVE];
-export const PACKAGE_TOOL_NAMES: ReadonlySet<string> = new Set([...PACKAGE_TOOLS, ...BRING_IN_CODE_TOOLS].map((tool) => tool.name as string));
+/** Listed only where the account's Carrier emails switch is on too (#241). */
+export const CARRIER_EMAIL_TOOLS: readonly Record<string, unknown>[] = [CARRIER];
+export const PACKAGE_TOOL_NAMES: ReadonlySet<string> = new Set([...PACKAGE_TOOLS, ...BRING_IN_CODE_TOOLS, ...CARRIER_EMAIL_TOOLS].map((tool) => tool.name as string));
 
 const KEYS: Record<string, readonly string[]> = {
   check_packages: [],
@@ -71,6 +106,7 @@ const KEYS: Record<string, readonly string[]> = {
   mark_brought_in: ["orderId", "at", "startedAt", "note", "replace"],
   save_package_settings: ["bringInHours", "person"],
   approve_bring_in_code: ["orderId", "confirmation"],
+  read_carrier_email: ["email", "thisProperty"],
 };
 
 /** Answers one package arrivals tool. Undefined when the name isn't one of them. */
@@ -84,5 +120,6 @@ export function handlePackageTool(desk: PackageDesk, name: string, args: unknown
   if (name === "plan_bring_in") return desk.planBringIn(input);
   if (name === "mark_brought_in") return desk.markBroughtIn(input);
   if (name === "approve_bring_in_code") return desk.approveCode(input);
+  if (name === "read_carrier_email") return desk.readCarrierEmail(input);
   return desk.saveSettings(input);
 }

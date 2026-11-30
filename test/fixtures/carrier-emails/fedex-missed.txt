@@ -1,0 +1,14 @@
+From: FedEx Tracking <TrackingUpdates@fedex.com>
+Subject: Sorry we missed you 123456789012
+
+We tried to deliver your shipment.
+
+Delivery attempted. A signature is required.
+Scheduled delivery Wednesday 11/18/2026
+
+Tracking details
+Tracking ID 123456789012
+To TEANECK, NJ, US
+Shipper Sample Linens Co
+
+Please do not respond to this message. This email was sent from an unattended mailbox.
