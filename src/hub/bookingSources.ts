@@ -24,6 +24,14 @@ export interface BookingSource {
  */
 export const PRESET_SENDERS = { vrbo: "sender@messages.homeaway.com", booking: "noreply@booking.com" } as const;
 
+/**
+ * Vrbo's own reservation senders (#263, 29 Nov research): the pre-filled one, and `no-reply@vrbo.com`, which
+ * hosts' import tools name for Vrbo's booking emails since 2026. A source saved with the pre-filled sender
+ * matches both. Vrbo also sends guests' inquiries from the first one, so the address alone never says an
+ * email is a booking. See docs/superpowers/specs/2026-11-29-vrbo-bookingcom-readers-design.md.
+ */
+export const VRBO_SENDERS: readonly string[] = [PRESET_SENDERS.vrbo, "no-reply@vrbo.com"];
+
 /** No platforms saved: Airbnb only, as before #263. */
 export const AIRBNB_ONLY: readonly BookingSource[] = [{ platform: "airbnb" }];
 
@@ -97,15 +105,22 @@ export function sourceFor(sources: readonly BookingSource[], from: string): Book
       continue;
     }
     if (source.sender === address) return source;
+    if (presetSender(source) && source.platform === "vrbo" && VRBO_SENDERS.includes(address)) return source;
   }
   return undefined;
+}
+
+/** The addresses a saved source's emails come from: both of Vrbo's for its pre-filled sender, else the one saved. */
+export function sendersOf(source: BookingSource): string[] {
+  if (source.platform === "vrbo" && presetSender(source)) return [...VRBO_SENDERS];
+  return source.sender ? [source.sender] : [];
 }
 
 /** One line for the agent: the senders to look for, and only those. */
 export function bookingEmailsLine(sources: readonly BookingSource[]): string {
   const parts: string[] = [];
   if (sources.some((source) => source.platform === "airbnb")) parts.push("Airbnb's reservation emails");
-  const others = sources.filter((source) => source.platform !== "airbnb").map((source) => `${source.sender} (${platformLabel(source)})`);
+  const others = sources.filter((source) => source.platform !== "airbnb").map((source) => `${sendersOf(source).join(" or ")} (${platformLabel(source)})`);
   if (others.length) parts.push(`reservation emails from ${others.join(", ")}`);
   const what = parts.join(", and ");
   const which = parts.length > 1 ? "For each email from those senders" : "For each one";
