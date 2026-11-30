@@ -74,6 +74,7 @@ account. `buildTenantEnv` writes the account's own switches that are on under `P
 | `packages` Package arrivals | The package tools; with `locks` on too, `approve_bring_in_code` and the bring-in code text; a camera's package sighting |
 | `oversight` Expected visits | `add_expected_visit`, `list_expected_visits`, `cancel_expected_visit` (lock lines read only with `locks` on, camera sightings only with `cameras` on) |
 | `booking-platforms` Booking platforms | `bookingEmails` and `shareSamples` on `save_sources`, the platforms setup question and instruction, the sender check, and routing other platforms' emails |
+| `vrbo-reader` Vrbo reader (#263, 29 Nov) | Vrbo's instant-booking emails read by Property Core's own reader, without the host's yes. Needs `booking-platforms` |
 | `locks` Connected locks | The lock tools, the partner's events, per-visit codes, standing codes and their pages, the lock clock |
 | `guest-codes` Guest codes | The guest-code tools, each stay's code, leases, and the guest page |
 | `cameras` Cameras | The camera tools, the consent link and Ring's sign-in return, Ring's events and the camera clock |
