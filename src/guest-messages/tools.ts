@@ -1,4 +1,5 @@
 import type { GuestMessagesDesk, GuestReply } from "./desk";
+import { AUTO_TOPICS } from "./autoReply";
 import { MAX_FACT_TEXT, SAVE_TOPICS } from "./facts";
 
 /** Guest messages' tools (#242), as tools/list shows them. Each one takes `property` on the shared service. */
@@ -53,10 +54,17 @@ const REPLY = {
   name: "save_guest_reply",
   title: "Approve a reply to a guest",
   description:
-    "Records the reply the host approved for a guest's message, by the messageId read_guest_message returned. Call once with the text to get a preview and a code, show the host the reply, and call again with the same text and the code only after the host says yes. skip: true records that the host is handling it themselves. Nothing is sent to a guest from here: the host pastes the approved reply into Airbnb.",
+    "Records the reply the host approved for a guest's message, by the messageId read_guest_message returned. Call once with the text to get a preview and a code, show the host the reply, and call again with the same text and the code only after the host says yes. skip: true records that the host is handling it themselves. Nothing is sent to a guest from here: the host pastes the approved reply into Airbnb. Only when read_guest_message's autoSend says ok, and you're certain the reply answers everything the guest asked from only the facts it gave: auto: true with certain: true checks the text and, if it passes, says how to send it without the host's yes.",
   inputSchema: {
     type: "object",
-    properties: { messageId: { type: "string", maxLength: 40 }, text: { type: "string", maxLength: 2000 }, confirmation: { type: "string", maxLength: 40 }, skip: { type: "boolean" } },
+    properties: {
+      messageId: { type: "string", maxLength: 40 },
+      text: { type: "string", maxLength: 2000 },
+      confirmation: { type: "string", maxLength: 40 },
+      skip: { type: "boolean" },
+      auto: { type: "boolean", description: "Send without the host's yes, under their auto-send setting. Only when read_guest_message's autoSend is ok." },
+      certain: { type: "boolean", description: "With auto: you're certain the reply answers everything the guest asked, from only the facts and stay given." },
+    },
     required: ["messageId"],
     additionalProperties: false,
   },
@@ -83,7 +91,25 @@ const SAVE_ARRIVAL = {
   },
 };
 
+const AUTO = {
+  name: "guest_auto_replies",
+  title: "Auto-send replies to common questions",
+  description: `The host's auto-send setting for guest replies. With nothing: whether it's on, for which topics, how many drafts on each topic the host has approved so far, and the latest replies that went out on their own. on: true with topics (any of ${AUTO_TOPICS.join(", ")}) lets a reply to a question on those go out without the host's yes each time, only when the saved facts answer everything the guest asked: the first call returns the question to ask the host and a code, the second, with the code after the host's yes, saves it. on: false turns it off at once. Only when the host asks for it.`,
+  inputSchema: {
+    type: "object",
+    properties: {
+      on: { type: "boolean" },
+      topics: { type: "array", items: { type: "string", enum: [...AUTO_TOPICS] }, maxItems: AUTO_TOPICS.length },
+      confirmation: { type: "string", maxLength: 40 },
+    },
+    additionalProperties: false,
+  },
+};
+
 export const GUEST_TOOLS: readonly Record<string, unknown>[] = [GET, SAVE, READ, REPLY];
+/** Auto-send (the host's standing yes for common questions), behind its own switch. */
+export const AUTO_TOOLS: readonly Record<string, unknown>[] = [AUTO];
+export const AUTO_TOOL_NAMES: ReadonlySet<string> = new Set(AUTO_TOOLS.map((tool) => tool.name as string));
 /** Arrival messages (#242), behind their own switch. */
 export const ARRIVAL_TOOLS: readonly Record<string, unknown>[] = [ARRIVALS, SAVE_ARRIVAL];
 export const ARRIVAL_TOOL_NAMES: ReadonlySet<string> = new Set(ARRIVAL_TOOLS.map((tool) => tool.name as string));
@@ -91,12 +117,13 @@ export const GUEST_TOOL_NAMES: ReadonlySet<string> = new Set(GUEST_TOOLS.map((to
 
 /** Answers one guest messages tool. Undefined when the name isn't one of them. */
 export function handleGuestTool(desk: GuestMessagesDesk, name: string, args: unknown): GuestReply | undefined {
-  if (!GUEST_TOOL_NAMES.has(name) && !ARRIVAL_TOOL_NAMES.has(name)) return undefined;
+  if (!GUEST_TOOL_NAMES.has(name) && !ARRIVAL_TOOL_NAMES.has(name) && !AUTO_TOOL_NAMES.has(name)) return undefined;
   const input = args && typeof args === "object" && !Array.isArray(args) ? (args as Record<string, unknown>) : {};
   if (name === "get_guest_facts") return desk.getFacts();
   if (name === "save_guest_facts") return desk.saveFact({ topic: input.topic, text: input.text, skip: input.skip, remove: input.remove, messageId: input.messageId });
   if (name === "read_guest_message") return desk.readMessage({ email: input.email });
+  if (name === "guest_auto_replies") return desk.autoReplies({ on: input.on, topics: input.topics, confirmation: input.confirmation });
   if (name === "get_arrival_drafts") return desk.arrivalDrafts({ stay: input.stay });
   if (name === "save_arrival_message") return desk.saveArrival({ stay: input.stay, text: input.text, confirmation: input.confirmation, skip: input.skip });
-  return desk.saveReply({ messageId: input.messageId, text: input.text, confirmation: input.confirmation, skip: input.skip });
+  return desk.saveReply({ messageId: input.messageId, text: input.text, confirmation: input.confirmation, skip: input.skip, auto: input.auto, certain: input.certain });
 }

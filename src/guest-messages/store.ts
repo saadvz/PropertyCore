@@ -65,10 +65,13 @@ export function writeGuestFacts(root: string, file: GuestFactsFile): void {
 }
 
 /**
+ * reply-auto is a reply that went out under the host's standing yes for its topics (auto-send), with no yes for that one
+ * message: `reply` is its exact text and `topics` the topics it answered.
+ *
  * arrival-told, arrival-approved and arrival-skipped are a stay's arrival message (#242): its draft was due and the
  * host's agent was told, the host approved the exact text, or the host said they'd write it themselves.
  */
-export type GuestMessageEvent = "taken" | "refused" | "reply-approved" | "reply-skipped" | "late-checkout" | "arrival-told" | "arrival-approved" | "arrival-skipped";
+export type GuestMessageEvent = "taken" | "refused" | "reply-approved" | "reply-skipped" | "reply-auto" | "late-checkout" | "arrival-told" | "arrival-approved" | "arrival-skipped";
 
 export interface GuestMessageRecord {
   /** When Property Core took it. */
@@ -88,9 +91,11 @@ export interface GuestMessageRecord {
   refused?: string;
   stay?: { checkIn: string; checkout: string; confirmationCode?: string };
   topics?: GuestFactTopic[];
-  /** The reply the host approved. */
+  /** The reply the host approved, or that went out on its own (reply-auto). */
   reply?: string;
   lateCheckout?: { checkout: string; time: string };
+  /** With reply-auto: the host's saved facts the reply was built from, in their words. */
+  facts?: { topic: GuestFactTopic; text: string }[];
   /** With an arrival event: the stay, and the fingerprint of the dates and times its draft states. */
   arrival?: ArrivalRef;
 }
