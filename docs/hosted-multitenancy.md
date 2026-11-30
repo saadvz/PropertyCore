@@ -373,6 +373,18 @@ Behind each account's switch:
   `remove_bot` are listed, and `get_state` carries `team`, only once a core has its own bot connected. With it off,
   the three addresses are refused, a core's connection made earlier lists nothing, and every job is the Property
   Core chat's again, exactly as before.
+- **Outdoor visits (`outdoor`, #239).** Needs Visit records and Cameras on for the same account. A routine vendor
+  whose work never comes inside (lawn care, a pool service) gets a standing yes with access `outside`: no door code
+  ever, and the schedule itself makes each visit, so the vendor needn't text. Each visit is checked on the property's
+  picked outdoor cameras from an hour before its hours to an hour after, and its camera events are counted like a
+  stay's. At the end of the visit's local day, nobody seen (a camera offline, motion Ring kept no video for, or
+  nothing recorded) is one note for the host on the host-alert clock, saying what the camera can't tell; then a
+  visit nobody said DONE for is closed by the schedule so the next comes due. With it off, no outdoor standing yes
+  is taken and nothing changes for any other visit.
+- **Invoice checks (`invoices`, #239).** Needs Visit records. `save_invoice`, `list_invoices` and `mark_invoice_paid`
+  in Fixer Core: each vendor invoice is kept in `invoices.jsonl` and every billed date is matched to that vendor's
+  visit, derived again each time from the visit log. An email counts only from a pro's exact saved address; a
+  stranger, a forward or a failed sender check is noted without its body and changes nothing. Nothing is ever paid.
 
 ## Touring (parked)
 

@@ -119,7 +119,7 @@ export const FIXER_TOOLS: FixerTool[] = [
   {
     name: "save_upkeep",
     title: "Save an upkeep item",
-    description: `Saves a regular upkeep item, or changes one with its id: the trade, what it is (under 120 characters), the schedule (every so many days, a day of the month, or another rule; call preview_schedule and read the next 3 dates back first), leadDays (how many days ahead to start, default 14), and an optional proId. With standing (a pro who texts on the line, their usual local hours from and until as HH:MM, at most 4 hours, access, and the usual price), the host gives a standing yes: each visit is then proposed to that pro by text and they confirm or move it, with no question to the host each time. standing: null takes it back. A standing yes always takes two calls. firstDate (YYYY-MM-DD, today or later) puts the first visit on that day, and the schedule runs on from it; without it, the first visit is a full period from today. ${AFTER_ACTIVATE}`,
+    description: `Saves a regular upkeep item, or changes one with its id: the trade, what it is (under 120 characters), the schedule (every so many days, a day of the month, or another rule; call preview_schedule and read the next 3 dates back first), leadDays (how many days ahead to start, default 14), and an optional proId. With standing (a pro who texts on the line, their usual local hours from and until as HH:MM, at most 4 hours, access, and the usual price), the host gives a standing yes: each visit is then proposed to that pro by text and they confirm or move it, with no question to the host each time. access "outside" (only with outdoor visits on, and a picked outdoor camera) is for work that never comes in, like lawn care: no door code, the schedule itself makes each visit (the pro needn't text, and is told the time if they do), the cameras check each visit, and the host hears at the end of the day when nobody was seen. standing: null takes it back. A standing yes always takes two calls. firstDate (YYYY-MM-DD, today or later) puts the first visit on that day, and the schedule runs on from it; without it, the first visit is a full period from today. ${AFTER_ACTIVATE}`,
     input: z
       .object({
         id: Id.optional(),
@@ -129,7 +129,7 @@ export const FIXER_TOOLS: FixerTool[] = [
         leadDays: z.number().int().optional(),
         proId: Id.optional(),
         standing: z
-          .object({ proId: Id, from: z.string().max(5), until: z.string().max(5), access: z.enum(["code", "host"]).optional(), usualCents: Cents.optional() })
+          .object({ proId: Id, from: z.string().max(5), until: z.string().max(5), access: z.enum(["code", "host", "outside"]).optional(), usualCents: Cents.optional() })
           .strict()
           .nullable()
           .optional(),
@@ -297,6 +297,33 @@ export const FIXER_TOOLS: FixerTool[] = [
       .strict(),
   },
   {
+    name: "save_invoice",
+    title: "Check a vendor's invoice",
+    description: `Only with invoice checks on: a vendor's invoice, kept and matched to the visits it bills before the host pays. Either the vendor's email you read in the host's mail, passed exactly as received (from, subject, body, messageId, receivedAt, and its Authentication-Results header lines as authentication when your mail connector shows them; never a forward), or fromHost: true with proId for one the host told you about (a paper bill, an app). Always pass lines, one per visit billed (date as YYYY-MM-DD and cents, as the invoice gives them), totalCents, and its reference when it has one. Each date and amount must be in the email. It returns each billed date's status (verified, own-word, not-seen, cant-tell, waiting, no-visit, billed-before) and tellHost, to read the host before they pay. ${NO_CARDS}`,
+    input: z
+      .object({
+        proId: Id.optional(),
+        email: z.object({ from: z.string().max(300), subject: z.string().max(500), body: z.string().max(20_000), messageId: z.string().max(300).optional(), receivedAt: Instant.optional(), authentication: z.string().max(4000).optional() }).strict().optional(),
+        fromHost: z.literal(true).optional(),
+        reference: z.string().max(24).optional(),
+        totalCents: Cents,
+        lines: z.array(z.object({ date: Ymd, cents: Cents, what: z.string().max(200).optional() }).strict()).min(1).max(31),
+      })
+      .strict(),
+  },
+  {
+    name: "list_invoices",
+    title: "List vendor invoices",
+    description: "Only with invoice checks on: the kept invoices not yet marked paid (all: true for every one, or one invoiceId), each matched again now to the visits it bills, with tellHost. A camera count or a DONE that came in since can change a line. Read-only.",
+    input: z.object({ invoiceId: Id.optional(), all: z.literal(true).optional() }).strict(),
+  },
+  {
+    name: "mark_invoice_paid",
+    title: "Mark an invoice paid",
+    description: `Only after the host says they paid it: their own record that an invoice was paid. The question names any billed visit that doesn't check out. ${TWO_CALL} Fixer Core never pays anyone.`,
+    input: z.object({ invoiceId: Id, confirmation: Confirmation }).strict(),
+  },
+  {
     name: "approve_code",
     title: "OK a pro's door code",
     description: `On a property where each pro's code waits for the host, the host's OK to give the booked pro their code for this visit. The code itself is never returned. ${TWO_CALL}`,
@@ -461,6 +488,12 @@ export async function handleFixerTool(desk: FixerDesk, name: string, args: unkno
       return desk.moveVendorVisit(input);
     case "save_service_notice":
       return desk.saveServiceNotice(input);
+    case "save_invoice":
+      return desk.saveInvoice(input);
+    case "list_invoices":
+      return desk.listInvoices(input);
+    case "mark_invoice_paid":
+      return desk.markInvoicePaid(input);
     case "approve_code":
       return desk.approveCode(input);
     case "confirm_visit":

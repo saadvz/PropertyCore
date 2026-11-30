@@ -109,7 +109,8 @@ describe("setup asks", () => {
     expect(questions[0]!.options!.map((o) => o.value)).toEqual(["plumbing", "hvac", "electrical", "handyman", "none"]);
     expect(questions[1]!.options!.map((o) => o.value)).toEqual(["gutters", "pest-control", "appliance", "locksmith", "none"]);
     const covered = new Set(questions.flatMap((q) => q.options!.map((o) => o.value)));
-    for (const trade of TRADES) expect(covered.has(trade), trade).toBe(true);
+    // Lawn care and pool service (#239's outdoor visits) are added later with save_pro, not asked at setup.
+    for (const trade of TRADES.filter((t) => t !== "lawn" && t !== "pool")) expect(covered.has(trade), trade).toBe(true);
     expect(questions[0]!.how).toContain("one card per message");
   });
 

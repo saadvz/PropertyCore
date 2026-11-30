@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { zonedParts } from "../core/timezone";
 import { stayForNight } from "../hub/bookingEmails";
@@ -8,6 +8,8 @@ import { readHubFile, type HubFile } from "../hub/store";
 import type { NightResult } from "../stay-check/check";
 import { stayCheckDeskFor, type StayCheckDesk } from "../stay-check/desk";
 import { readStayCheck } from "../stay-check/store";
+import { FIXER_FILE, readFixer } from "../fixer-core/store";
+import { OUTDOOR_AFTER_MS, OUTDOOR_BEFORE_MS } from "../visits/derive";
 import { readCameras, writeCameras, type CamerasFile, type PickedCamera } from "./accounts";
 import { CameraProviderError, type AccountRef, type CameraDevice, type CameraProvider } from "./adapter";
 import { dueCameraNotes, type CameraNote } from "./health";
@@ -162,9 +164,28 @@ export class CameraDesk {
     return !!week && when >= Date.parse(week.from) && when < Date.parse(week.until);
   }
 
-  /** Whether a motion event at a time is counted: in a stay with a camera rule, or in the counting week. */
+  /**
+   * Whether a time falls in an outdoor visit's span (#239): a routine vendor booked to work outside, from an hour
+   * before the window to an hour after. Those events are counted so the visit's check can say whether anyone was there.
+   */
+  inOutdoorVisit(at: string): boolean {
+    if (!existsSync(join(this.root, FIXER_FILE))) return false;
+    try {
+      const when = Date.parse(at);
+      return readFixer(this.root).jobs.some((job) => {
+        const booking = job.booking;
+        if (!booking || booking.access !== "outside" || job.state === "cancelled") return false;
+        const until = Date.parse(booking.extendedUntil ?? booking.until);
+        return when >= Date.parse(booking.from) - OUTDOOR_BEFORE_MS && when <= until + OUTDOOR_AFTER_MS;
+      });
+    } catch {
+      return false;
+    }
+  }
+
+  /** Whether a motion event at a time is counted: in a stay with a camera rule, in the counting week, or in an outdoor visit's span. */
   counts(at: string): boolean {
-    return this.inCountingWeek(at) || this.inStay(at);
+    return this.inCountingWeek(at) || this.inStay(at) || this.inOutdoorVisit(at);
   }
 
   /** The night's counting cap for an event's time: higher in the counting week, where every event is wanted. */
