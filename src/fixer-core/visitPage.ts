@@ -162,7 +162,8 @@ export async function answerVisit(desk: FixerDesk, req: VisitRequest, view: Visi
     if (typeof input === "string") return refuse(400, input);
     const reply = await desk.pageDone(req.token, input);
     if (reply.isError) return reply.structured?.ended ? refuse(404, VISIT_ENDED) : refuse(409, reply.text);
-    return json(200, { done: true, message: COPY.done });
+    // A crew's DONE before their last workday is that day's (#243).
+    return json(200, { done: true, message: typeof reply.structured?.message === "string" ? reply.structured.message : COPY.done });
   }
   const price = priceOnly(parsed);
   if (typeof price === "string") return refuse(400, price);
@@ -262,7 +263,7 @@ function visitPage(view: VisitView, nonce: string): string {
         <p class="error" id="door-msg" role="alert"></p>
       </section>`,
     `<section>
-        <label for="photo">Photos of the work (up to 10)</label>
+        <label for="photo">${view.crewDay ? "Today's photos of the work (up to 10)" : "Photos of the work (up to 10)"}</label>
         <input id="photo" type="file" accept="image/jpeg,image/png,image/webp" multiple>
         <p class="hint" id="photo-msg">${view.photos} ${view.photos === 1 ? "photo" : "photos"} saved.</p>
       </section>`,
