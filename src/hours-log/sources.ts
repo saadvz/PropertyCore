@@ -12,7 +12,7 @@ import { VISIT_EVENTS_DIR, VisitLog } from "../visits/store";
 import type { RowKind } from "./codes";
 import type { RowFact } from "./fact";
 import { hostRecordRows, hostStepRows, readHostRecords, type HostRecords } from "./hostSources";
-import { KINDS_OFF, routeFact } from "./ownerRules";
+import { CURRENT_RULES, routeFact, type OwnerRules } from "./ownerRules";
 
 export type { RowFact } from "./fact";
 
@@ -106,7 +106,7 @@ function engineSlice(root: string, tenantId: string | undefined): Record<string,
 const list = <T>(value: unknown): T[] => (Array.isArray(value) ? (value as T[]) : []);
 
 /** Reads the property folder's records. Never throws on a missing or unreadable file: that record is empty. */
-export function readRecords(root: string, options: { cameras?: boolean } = {}): PropertyRecords {
+export function readRecords(root: string, options: { cameras?: boolean; now?: Date } = {}): PropertyRecords {
   const hub = (() => {
     try {
       return readHubFile(root);
@@ -131,9 +131,9 @@ export function readRecords(root: string, options: { cameras?: boolean } = {}): 
   const fixer = existsSync(join(root, FIXER_FILE)) ? safe(() => readFixer(root)) : undefined;
   const supply = existsSync(join(root, SUPPLY_FILE)) ? safe(() => readSupply(root)) : undefined;
   const packages = existsSync(join(root, PACKAGES_FILE)) ? safe(() => readPackages(root)) : undefined;
-  // Measured times only change a row's start and end, never what's flagged, so "now" here doesn't matter.
+  // Measured times only change a row's start and end, never what's flagged; the desk still passes its own clock.
   const visitLog = property.timeZone && existsSync(join(root, VISIT_EVENTS_DIR)) ? new VisitLog(root) : undefined;
-  const visits = visitLog ? safe(() => buildVisits(visitLog.read(), { timeZone: property.timeZone!, codeNames: visitLog.codeNames(), now: new Date(), cameras: options.cameras === true }).visits) : undefined;
+  const visits = visitLog ? safe(() => buildVisits(visitLog.read(), { timeZone: property.timeZone!, codeNames: visitLog.codeNames(), now: options.now ?? new Date(), cameras: options.cameras === true }).visits) : undefined;
   return {
     ...(propertyName ? { propertyName } : {}),
     ...(property.timeZone ? { timeZone: property.timeZone } : {}),
@@ -497,20 +497,29 @@ export const DEFAULT_SOURCES: readonly RowSource[] = [cleanerRows, fixerRows, su
 
 const factKey = (fact: RowFact) => `${fact.kind}|${fact.reference}|${fact.at}`;
 
-/**
- * Every fact the sources find, and the kept ones, each sent to the log it belongs in, once, oldest first.
- * `kept` are owner facts saved with a confirmed month, so a host's approval stays in that month after its
- * record was replaced (a rescheduled booking, a second price, a cleaning's moved dates).
- */
-export function rawFacts(records: PropertyRecords, sources: readonly RowSource[] = DEFAULT_SOURCES, kept: readonly RowFact[] = [], kinds?: ReadonlySet<RowKind>): RowFact[] {
+/** Every fact the sources find, and the kept ones, once each, as they gave it: before the owner rules sort it. */
+export function sourceFacts(records: PropertyRecords, sources: readonly RowSource[] = DEFAULT_SOURCES, kept: readonly RowFact[] = []): RowFact[] {
   const seen = new Set<string>();
   const out: RowFact[] = [];
-  for (const fact of [...sources.flatMap((source) => source(records)), ...kept].map(routeFact)) {
-    // A kind the owner rules leave out, or one a month confirmed before it existed doesn't have, gives no row.
-    if (KINDS_OFF.has(fact.kind) || (kinds && !kinds.has(fact.kind))) continue;
+  for (const fact of [...sources.flatMap((source) => source(records)), ...kept]) {
     const key = factKey(fact);
     if (seen.has(key)) continue;
     seen.add(key);
+    out.push(fact);
+  }
+  return out;
+}
+
+/**
+ * Every fact the sources find, and the kept ones, each sent to the log it belongs in under `rules`, once,
+ * oldest first. `kept` are the host's facts saved with a confirmed month, so a host's approval stays in that
+ * month after its record was replaced (a rescheduled booking, a second price, a cleaning's moved dates).
+ */
+export function rawFacts(records: PropertyRecords, sources: readonly RowSource[] = DEFAULT_SOURCES, kept: readonly RowFact[] = [], kinds?: ReadonlySet<RowKind>, rules: OwnerRules = CURRENT_RULES): RowFact[] {
+  const out: RowFact[] = [];
+  for (const fact of sourceFacts(records, sources, kept).map((one) => routeFact(one, rules))) {
+    // A kind the owner rules leave out, or one a month confirmed before it existed doesn't have, gives no row.
+    if (rules.kindsOff.has(fact.kind) || (kinds && !kinds.has(fact.kind))) continue;
     out.push(fact);
   }
   return out.sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.reference.localeCompare(b.reference) || a.kind.localeCompare(b.kind));
@@ -542,6 +551,6 @@ export function mergeMoments(facts: readonly RowFact[]): RowFact[] {
 }
 
 /** Every row's fact: the sources' and the kept ones, routed, once each, with one owner row per action. */
-export function factsFrom(records: PropertyRecords, sources: readonly RowSource[] = DEFAULT_SOURCES, kept: readonly RowFact[] = [], kinds?: ReadonlySet<RowKind>): RowFact[] {
-  return mergeMoments(rawFacts(records, sources, kept, kinds));
+export function factsFrom(records: PropertyRecords, sources: readonly RowSource[] = DEFAULT_SOURCES, kept: readonly RowFact[] = [], kinds?: ReadonlySet<RowKind>, rules: OwnerRules = CURRENT_RULES): RowFact[] {
+  return mergeMoments(rawFacts(records, sources, kept, kinds, rules));
 }
