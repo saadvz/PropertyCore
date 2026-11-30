@@ -9,7 +9,7 @@ import { cameraTokenKey } from "../cameras/accounts";
  * Background-only recording isn't here: the visit log is always written, because it only records and sends nothing.
  */
 
-export const FEATURES = ["visits", "hours", "stay-check", "guest-messages", "packages", "oversight", "booking-platforms", "vrbo-reader", "locks", "guest-codes", "cameras", "bots", "manager", "outdoor", "invoices"] as const;
+export const FEATURES = ["visits", "hours", "stay-check", "guest-messages", "arrival-drafts", "packages", "oversight", "booking-platforms", "vrbo-reader", "locks", "guest-codes", "cameras", "bots", "manager", "outdoor", "invoices"] as const;
 
 export type Feature = (typeof FEATURES)[number];
 
@@ -19,6 +19,7 @@ export const FEATURE_INFO: Record<Feature, { title: string; covers: string }> = 
   hours: { title: "Hours log", covers: "The hours log tools." },
   "stay-check": { title: "Nightly stay check", covers: "The house rules tools." },
   "guest-messages": { title: "Guest messages", covers: "The guest-message tools, the agent's guest-message instruction, and late checkout." },
+  "arrival-drafts": { title: "Arrival drafts", covers: "Each stay's arrival message drafted from the house facts, ready two days before check-in (at once for a later booking), the host's note when it's ready, and its tools." },
   packages: { title: "Package arrivals", covers: "The package tools, and bring-in codes on connected locks." },
   oversight: { title: "Expected visits", covers: "The expected visit tools." },
   "booking-platforms": { title: "Booking platforms", covers: "Booking emails from Vrbo, Booking.com, the host's own site and others, and the setup question." },
