@@ -30,7 +30,7 @@ import { listedVisitsFront, VISITS_FRONT_NAMES, visitsCall } from "./visits";
 import { listedStayCheckFront, STAY_CHECK_FRONT_NAMES, stayCheckCall } from "./stayCheck";
 import { CAMERA_FRONT_NAMES, camerasCall, listedCameraFront } from "./cameras";
 import { carrierEmailProperty, listedPackageFront, PACKAGE_FRONT_NAMES, packageCall } from "./packages";
-import { ARRIVAL_DRAFTS_INSTRUCTION, GUEST_FRONT_NAMES, withRoutedProperty, GUEST_MESSAGES_INSTRUCTION, guestCall, guestMessageProperty, listedGuestFront } from "./guestMessages";
+import { ARRIVAL_DRAFTS_INSTRUCTION, GUEST_AUTO_REPLIES_INSTRUCTION, GUEST_FRONT_NAMES, withRoutedProperty, GUEST_MESSAGES_INSTRUCTION, guestCall, guestMessageProperty, listedGuestFront } from "./guestMessages";
 import { featureOn } from "../features/features";
 import { BOOKING_PLATFORMS_INSTRUCTION } from "../cleaner-core/bookingEmailDesk";
 import { FIXER_FRONT_NAMES, fixerCall, fixerDesk, fixerPhotos, fixerPreview, listedFixerFront, namesRepairJob, repairsLine } from "./fixer";
@@ -239,7 +239,7 @@ function withBotArg(tool: Record<string, unknown>): Record<string, unknown> {
  */
 function instructionsFor(h: HostedCleaner, tenant: Tenant, caller: Caller): string {
   if (caller.job) return `${jobInstructions(caller.job)}${caller.job === "cleaning" ? ` ${cleanerInstructions(caller.assistant)}` : ""}`;
-  const guests = `${featureOn(tenant, "guest-messages", h.baseEnv()) ? ` ${GUEST_MESSAGES_INSTRUCTION}` : ""}${featureOn(tenant, "arrival-drafts", h.baseEnv()) ? ` ${ARRIVAL_DRAFTS_INSTRUCTION}` : ""}`;
+  const guests = `${featureOn(tenant, "guest-messages", h.baseEnv()) ? ` ${GUEST_MESSAGES_INSTRUCTION}` : ""}${featureOn(tenant, "guest-auto-replies", h.baseEnv()) ? ` ${GUEST_AUTO_REPLIES_INSTRUCTION}` : ""}${featureOn(tenant, "arrival-drafts", h.baseEnv()) ? ` ${ARRIVAL_DRAFTS_INSTRUCTION}` : ""}`;
   const platforms = featureOn(tenant, "booking-platforms", h.baseEnv()) && caller.assistant !== "grok" ? ` ${BOOKING_PLATFORMS_INSTRUCTION}` : "";
   const elsewhere = CORE_JOBS.filter((job) => !caller.jobs.includes(job));
   if (elsewhere.length === 0) return `${PROPERTY_INSTRUCTIONS}${guests} ${cleanerInstructions(caller.assistant)}${platforms}`;
