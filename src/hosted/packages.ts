@@ -7,7 +7,9 @@ import { propertyContext, type HostedCleaner } from "../cleaner-core/hosted/rout
 import { hubFor } from "../hub/hub";
 import { lockAdapter } from "../locks/registry";
 import { packageDeskFor } from "../package-arrivals/desk";
-import { BRING_IN_CODE_TOOLS, handlePackageTool, PACKAGE_TOOL_NAMES, PACKAGE_TOOLS } from "../package-arrivals/tools";
+import { addressMatch, readCarrierEmail } from "../package-arrivals/carrierEmail";
+import { noticeId, readPackages } from "../package-arrivals/store";
+import { BRING_IN_CODE_TOOLS, CARRIER_EMAIL_TOOLS, handlePackageTool, PACKAGE_TOOL_NAMES, PACKAGE_TOOLS } from "../package-arrivals/tools";
 import { clockTells } from "./hostAlerts";
 import type { FrontReply } from "./serviceTools";
 
@@ -24,13 +26,14 @@ export const PACKAGE_FRONT_NAMES: ReadonlySet<string> = PACKAGE_TOOL_NAMES;
 export function listedPackageFront(h: HostedCleaner, tenant: Tenant): Record<string, unknown>[] {
   const env = h.baseEnv();
   if (!featureOn(tenant, "packages", env) || !tenant.properties.some((property) => property.flows.supplies.on)) return [];
-  return [...PACKAGE_TOOLS, ...(featureOn(tenant, "locks", env) && lockAdapter() ? BRING_IN_CODE_TOOLS : [])];
+  return [...PACKAGE_TOOLS, ...(featureOn(tenant, "locks", env) && lockAdapter() ? BRING_IN_CODE_TOOLS : []), ...(featureOn(tenant, "carrier-emails", env) ? CARRIER_EMAIL_TOOLS : [])];
 }
 
 /** Answers one package tool for the property it names. */
 export async function packageCall(h: HostedCleaner, tenant: Tenant, property: Property, name: string, args: Record<string, unknown>): Promise<FrontReply> {
   if (!featureOn(tenant, "packages", h.baseEnv())) return { text: "Package arrivals isn't available yet.", isError: true };
   if (!property.flows.supplies.on) return { text: `Supply Core doesn't run at ${property.label}, so it has no expected packages.`, isError: true };
+  if (name === "read_carrier_email" && !featureOn(tenant, "carrier-emails", h.baseEnv())) return { text: "Reading carrier emails isn't available yet.", isError: true };
   const fresh = () => {
     const account = h.registry.get(tenant.id) ?? tenant;
     return { account, property: account.properties.find((item) => item.id === property.id) ?? property };
@@ -59,4 +62,32 @@ export async function packageCall(h: HostedCleaner, tenant: Tenant, property: Pr
   if (notes.length === 0) return reply;
   const structured = { ...(reply.structured ?? {}), lockNotes: notes, lockNext: "Tell the host each of lockNotes once." };
   return { text: JSON.stringify(structured), structured, isError: false };
+}
+
+/**
+ * On an account with several properties, a carrier email the agent passes without naming a property goes to the one
+ * property running Supply Core that already has this package, else the one whose street or ZIP the email shows.
+ * None, or more than one, and nothing is stored: the host names the property. Each property's desk still checks the
+ * sender and the address itself.
+ */
+export function carrierEmailProperty(h: HostedCleaner, tenant: Tenant, args: unknown): { property: Property } | { refusal: string } {
+  const candidates = tenant.properties.filter((property) => property.flows.supplies.on);
+  const which = `Which property is this carrier email for? Ask the host, then pass property as one of: ${candidates.map((p) => `${p.id} (${p.label})`).join(", ")}.`;
+  const email = (args && typeof args === "object" ? (args as { email?: unknown }).email : undefined) as { from?: unknown; subject?: unknown; body?: unknown } | undefined;
+  if (!email || typeof email.from !== "string" || typeof email.subject !== "string" || typeof email.body !== "string") return { refusal: "Pass the email as from, subject and body (plain text), exactly as received." };
+  const read = readCarrierEmail({ from: email.from, subject: email.subject, body: email.body }, h.now().toISOString().slice(0, 10));
+  // A refusal (not a carrier, forwarded) is the desk's to say; any property's desk says the same.
+  if (!read.ok) return candidates.length ? { property: candidates[0]! } : { refusal: which };
+  const id = noticeId(read.notice.carrier, read.notice.tracking);
+  const folder = (property: Property) => propertyFolder(h.dataRoot, tenant.id, property);
+  const known = candidates.filter((property) => {
+    try {
+      return Boolean(readPackages(folder(property)).notices?.[id]);
+    } catch {
+      return false;
+    }
+  });
+  if (known.length === 1) return { property: known[0]! };
+  const matched = candidates.filter((property) => addressMatch(read.notice.shipTo, hubFor(folder(property), { now: () => h.now() }).property().address) === "match");
+  return matched.length === 1 ? { property: matched[0]! } : { refusal: which };
 }
