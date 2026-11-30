@@ -145,6 +145,14 @@ export function cleanEvent(event: VisitEvent, redact: (text: string) => string =
       const codeName = typeof event.codeName === "string" && event.codeName.trim() ? cleanName(event.codeName) : undefined;
       return { type: "lock-status", id: event.id, at: event.at, kind: event.kind, device: cleanName(event.device), ...(codeName ? { codeName } : {}), ...(event.battery !== undefined ? { battery: event.battery } : {}) };
     }
+    case "sensor": {
+      if (typeof event.device !== "string" || !event.device.trim()) return undefined;
+      if (!["too-cold", "too-warm", "noise", "clear"].includes(event.reading)) return undefined;
+      const temp = (n: unknown) => (typeof n === "number" && Number.isFinite(n) && n > -60 && n < 80 ? Math.round(n * 10) / 10 : undefined);
+      const celsius = temp(event.celsius);
+      const limitCelsius = temp(event.limitCelsius);
+      return { type: "sensor", id: event.id, at: event.at, device: cleanName(event.device), reading: event.reading, ...(celsius !== undefined ? { celsius } : {}), ...(limitCelsius !== undefined ? { limitCelsius } : {}) };
+    }
     case "service-notice":
       if (!isId(event.visit) || typeof event.notice !== "string" || !/^[a-f0-9]{8,64}$/.test(event.notice)) return undefined;
       if (event.serviceDate !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(event.serviceDate)) return undefined;
@@ -310,9 +318,11 @@ export class VisitLog {
 
 function validPerson(value: unknown): CodePerson | undefined {
   if (!value || typeof value !== "object") return undefined;
-  const person = value as { role?: unknown; proId?: unknown };
+  const person = value as { role?: unknown; proId?: unknown; standingId?: unknown; visitId?: unknown };
   if (person.role === "pro") return isId(person.proId) ? { role: "pro", proId: person.proId } : undefined;
-  if (person.role === "cleaner" || person.role === "host" || person.role === "guest" || person.role === "shared" || person.role === "package" || person.role === "visitor") return { role: person.role };
+  if (person.role === "shared") return isId(person.standingId) ? { role: "shared", standingId: person.standingId } : { role: "shared" };
+  if (person.role === "visitor") return isId(person.visitId) ? { role: "visitor", visitId: person.visitId } : { role: "visitor" };
+  if (person.role === "cleaner" || person.role === "host" || person.role === "guest" || person.role === "package") return { role: person.role };
   return undefined;
 }
 

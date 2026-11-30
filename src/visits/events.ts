@@ -177,6 +177,24 @@ export interface LockStatusEvent {
   battery?: number;
 }
 
+export type SensorReading = "too-cold" | "too-warm" | "noise" | "clear";
+
+/**
+ * A thermostat or noise sensor connected through the lock partner (#240) went past its limit, or came back inside it.
+ * The device's name only; never a code. Temperatures in °C as the partner gives them, rounded to a tenth.
+ */
+export interface SensorEvent {
+  type: "sensor";
+  id: string;
+  at: string;
+  /** The sensor's name, like "Hall thermostat". */
+  device: string;
+  reading: SensorReading;
+  celsius?: number;
+  /** The limit it went past: the lower one for too-cold, the upper one for too-warm. */
+  limitCelsius?: number;
+}
+
 /**
  * A vendor's completed-service email was kept for this visit (#237). The email itself is in Fixer Core's
  * `service-notices.jsonl`; this line links it by hash. Evidence only: no rule reads a time from it.
@@ -193,7 +211,7 @@ export interface ServiceNoticeEvent {
   serviceDate?: string;
 }
 
-export type VisitEvent = LockEvent | LockConnectionEvent | LockStatusEvent | MessageEvent | WindowEvent | CancelEvent | PageEvent | CameraEvent | CameraCountEvent | CameraPinEvent | ServiceNoticeEvent;
+export type VisitEvent = LockEvent | LockConnectionEvent | LockStatusEvent | MessageEvent | WindowEvent | CancelEvent | PageEvent | CameraEvent | CameraCountEvent | CameraPinEvent | ServiceNoticeEvent | SensorEvent;
 
 /** Each camera event's count: the last count line written for it. */
 export function cameraCounts(events: readonly VisitEvent[]): Map<string, CameraCountEvent> {
@@ -205,8 +223,12 @@ export function cameraCounts(events: readonly VisitEvent[]): Map<string, CameraC
 /** A line as stored: the event and when it was written. */
 export type StoredEvent = VisitEvent & { loggedAt: string };
 
-/** Whose a lock code is, in Property Core's own terms. "shared" is a code more than one person uses. */
-export type CodePerson = { role: "cleaner" } | { role: "pro"; proId: string } | { role: "host" } | { role: "guest" } | { role: "shared" } | { role: "package" } | { role: "visitor" };
+/**
+ * Whose a lock code is, in Property Core's own terms. "shared" is a code more than one person uses. A standing code
+ * of a manager or crew member keeps their standing id, and an expected visit's code its visit id (#240), so an entry
+ * is still theirs after the grant itself is pruned.
+ */
+export type CodePerson = { role: "cleaner" } | { role: "pro"; proId: string } | { role: "host" } | { role: "guest" } | { role: "shared"; standingId?: string } | { role: "package" } | { role: "visitor"; visitId?: string };
 
 /** The lock's name for a code, mapped to its person. Keys are compared with case and spacing ignored. */
 export type CodeNames = Record<string, CodePerson>;
