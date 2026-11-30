@@ -64,7 +64,11 @@ export function writeGuestFacts(root: string, file: GuestFactsFile): void {
   writeJsonAtomic(join(root, GUEST_FACTS_FILE), { facts: file.facts, skipped: file.skipped, ...(history?.length ? { history } : {}) });
 }
 
-export type GuestMessageEvent = "taken" | "refused" | "reply-approved" | "reply-skipped" | "late-checkout";
+/**
+ * arrival-told, arrival-approved and arrival-skipped are a stay's arrival message (#242): its draft was due and the
+ * host's agent was told, the host approved the exact text, or the host said they'd write it themselves.
+ */
+export type GuestMessageEvent = "taken" | "refused" | "reply-approved" | "reply-skipped" | "late-checkout" | "arrival-told" | "arrival-approved" | "arrival-skipped";
 
 export interface GuestMessageRecord {
   /** When Property Core took it. */
@@ -87,6 +91,16 @@ export interface GuestMessageRecord {
   /** The reply the host approved. */
   reply?: string;
   lateCheckout?: { checkout: string; time: string };
+  /** With an arrival event: the stay, and the fingerprint of the dates and times its draft states. */
+  arrival?: ArrivalRef;
+}
+
+export interface ArrivalRef {
+  /** The stay's key, as guest codes name it. */
+  stay: string;
+  checkIn: string;
+  checkout: string;
+  fingerprint: string;
 }
 
 export function readGuestMessages(root: string): GuestMessageRecord[] {
@@ -121,4 +135,16 @@ export function lateCheckoutFor(records: readonly GuestMessageRecord[], checkout
   let time: string | undefined;
   for (const record of records) if (record.event === "late-checkout" && record.lateCheckout?.checkout === checkout) time = record.lateCheckout.time;
   return time;
+}
+
+/** The latest arrival event of each kind for one stay. */
+export function arrivalEvents(records: readonly GuestMessageRecord[], stay: string): { told?: GuestMessageRecord; approved?: GuestMessageRecord; skipped?: GuestMessageRecord } {
+  const out: { told?: GuestMessageRecord; approved?: GuestMessageRecord; skipped?: GuestMessageRecord } = {};
+  for (const record of records) {
+    if (record.arrival?.stay !== stay) continue;
+    if (record.event === "arrival-told") out.told = record;
+    else if (record.event === "arrival-approved") out.approved = record;
+    else if (record.event === "arrival-skipped") out.skipped = record;
+  }
+  return out;
 }
