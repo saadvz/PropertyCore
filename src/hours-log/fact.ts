@@ -1,7 +1,11 @@
 import type { RowKind } from "./codes";
 
-/** Who did the work on a row. Only "host" can land in the owner's log. A helper is a co-host or assistant who brought a package in. */
-export type Actor = "host" | "cleaner" | "pro" | "helper" | "system";
+/**
+ * Who did the work on a row. Only "host" can land in the owner's log. A helper is a co-host or assistant who brought a
+ * package in, or someone local the host sent into an empty house (#240). A manager and their crew are the house
+ * manager's people (#240).
+ */
+export type Actor = "host" | "cleaner" | "pro" | "helper" | "manager" | "crew" | "system";
 
 /**
  * How a row's hours are found. measured: from times someone sent (START, DONE, a lock entry). scheduled:
@@ -12,9 +16,10 @@ export type Timing = "measured" | "scheduled" | "rule" | "system";
 
 /**
  * Whose log a row goes in: the owner's, Property Core's own (work the system did), the cleaner's, one
- * pro's (`pro:<proId>`), or one helper's (`helper:<hash>`, never their phone).
+ * pro's (`pro:<proId>`), one helper's (`helper:<hash>`, never their phone), or the house manager's (`manager:<hash>`,
+ * their crew's rows with them, never a phone).
  */
-export type LogKey = "owner" | "property-core" | "cleaner" | `pro:${string}` | `helper:${string}`;
+export type LogKey = "owner" | "property-core" | "cleaner" | `pro:${string}` | `helper:${string}` | `manager:${string}`;
 
 /** One thing someone did, before the month turns it into a row. Always rebuilt from the records; never stored. */
 export interface RowFact {
