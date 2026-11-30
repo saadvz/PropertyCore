@@ -259,11 +259,13 @@ export async function fixerPhotos(h: HostedCleaner, tenant: Tenant, property: Pr
 const PHOTO_WATCH_MS = 31 * 24 * 60 * 60_000;
 
 /** True when the clock pass has something to do: a booked visit, or a done or cancelled job whose photos may be due to go. */
-function needsTick(root: string, now: Date): boolean {
+export function needsTick(root: string, now: Date): boolean {
   const file = readOrNone(root);
   // A record that can't be read is left to the desk, which skips it.
   if (!file) return true;
   if (!file.settings.activatedAt) return false;
+  // A standing yes (#237, #239) makes its own visits on the clock, so it needs the pass even with nothing booked.
+  if (file.upkeep.some((item) => item.standing)) return true;
   const closedAt = (job: FixerFile["jobs"][number]) => job.done?.at ?? (job.state === "cancelled" ? job.cancelledAt : undefined);
   return file.jobs.some((job) => {
     const closed = closedAt(job);
