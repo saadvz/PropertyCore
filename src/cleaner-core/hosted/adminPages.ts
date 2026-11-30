@@ -168,6 +168,7 @@ const NOT_ON: Record<Exclude<FeatureState, { on: true }>["why"], string> = {
   "needs-visits": "off until Visit records is on for this account",
   "needs-cameras": "off until Cameras is on for this account",
   "needs-packages": "off until Package arrivals is on for this account",
+  "needs-guest-messages": "off until Guest messages is on for this account",
 };
 
 /**
