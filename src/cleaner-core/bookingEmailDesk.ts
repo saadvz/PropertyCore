@@ -3,6 +3,8 @@ import { normalizeListing, parseAirbnbEmail, redactBookingEmail, type BookingEma
 import { addressDomain, platformLabel, presetSender, senderAddress, sourceFor, type BookingSource } from "../hub/bookingSources";
 import { authVerdict, type AuthVerdict } from "../hub/emailAuth";
 import { checkOtherEmail } from "../hub/otherEmail";
+import { parseVrboEmail, vrboGuestSubject } from "../hub/vrboEmail";
+import { bookingComMessage, readBookingComNotice, type BookingComNotice } from "../hub/bookingComEmail";
 import {
   appendBookingEmail,
   bodyHash,
@@ -14,6 +16,7 @@ import {
   rebuildBookings,
   recordBodyHash,
   sameEmail,
+  vouchedFor,
   type BookingEmailOutcome,
   type BookingEmailRecord,
 } from "../hub/bookingEmails";
@@ -65,6 +68,8 @@ export interface EmailDesk {
   redeem(code: string, target: string, fingerprint: string, action?: string): boolean;
   /** The account's booking platforms are on (#263). Off, everything here behaves as before #263. */
   platformsOn(): boolean;
+  /** The account's Vrbo reader is on (#263, 29 Nov): Vrbo's instant bookings go through Property Core's own reader. Needs platforms on. Absent means off. */
+  vrboReaderOn?(): boolean;
   /** The platforms the host takes bookings on (#263). */
   sources(): BookingSource[];
 }
@@ -82,9 +87,10 @@ export interface EmailInput {
 export type EmailReply = { ok: true; result: Record<string, unknown> } | { ok: false; error: string };
 
 const MAX_BODY = 50_000;
-const REFUSAL_NEXT: Record<ParseRefusal | "not-a-saved-sender" | "failed-authentication", string> = {
+const REFUSAL_NEXT: Record<ParseRefusal | "not-a-saved-sender" | "failed-authentication" | "guest-message", string> = {
   "not-a-saved-sender": "That email isn't from a sender this property saved for its booking platforms, so nothing changed. Pass only the senders get_state's bookingEmails names, never a forward or a guest's message.",
   "failed-authentication": "That email failed its sender check, so it may not be from who it says. Nothing changed. Tell the host to check the booking on the platform itself.",
+  "guest-message": "That email carries a guest's own words (an inquiry, a message, a reply or a forward), not the platform's notice of a booking, so nothing changed. Don't pass it to read_booking_email. Pass only the platform's own booking notices.",
   "not-airbnb": "That email isn't from Airbnb, so nothing changed. Pass only Airbnb's own reservation emails, never a forward.",
   "not-a-reservation": "That isn't an Airbnb reservation confirmation, change or cancellation, so nothing changed. If it's a guest's message, pass it to read_guest_message instead, when that tool is listed.",
   "no-code": "I couldn't find the confirmation code in that email, so nothing changed.",
@@ -129,7 +135,7 @@ export async function takeBookingEmail(desk: EmailDesk, input: EmailInput): Prom
     return done({ outcome: "duplicate", next: "I already read that email. Nothing changed." });
   }
   if (platforms) {
-    const refuse = (reason: "not-a-saved-sender" | "failed-authentication"): EmailReply => {
+    const refuse = (reason: "not-a-saved-sender" | "failed-authentication" | "guest-message"): EmailReply => {
       // Anyone could have sent it: keep only that it came.
       appendBookingEmail(desk.root, { ...base, refused: reason, outcome: "refused" });
       return done({ outcome: "refused", reason, next: REFUSAL_NEXT[reason] });
@@ -138,6 +144,17 @@ export async function takeBookingEmail(desk: EmailDesk, input: EmailInput): Prom
     // Airbnb's and the pre-filled platform senders are known; a failed check there is a spoof. A sender
     // the host named (their own site) may fail it honestly, so the host is warned and decides.
     if (auth === "fail" && (source.platform === "airbnb" || presetSender(source))) return refuse("failed-authentication");
+    // Vrbo sends guests' inquiries from its own booking address, and Booking.com relays messages from its
+    // own: a guest's words are never a booking, whatever fields come with them (#263, 29 Nov).
+    if ((source.platform === "vrbo" && vrboGuestSubject(subject)) || (source.platform === "booking" && bookingComMessage(email.from, subject))) return refuse("guest-message");
+    if (source.platform === "vrbo" && desk.vrboReaderOn?.() === true) {
+      const vrbo = parseVrboEmail({ from: email.from, subject, body, receivedAt }, now);
+      // Vrbo's instant booking, read by Property Core: no host's yes. Any other Vrbo email waits on the yes below.
+      if (vrbo.ok) {
+        const readerKeep = (outcome: BookingEmailOutcome, extra: Partial<BookingEmailRecord> = {}) => keep(outcome, { ...extra, readBy: "vrbo" });
+        return byReader(desk, vrbo.parsed, records, input, body, readerKeep, receivedAt, (record) => sameEmail(record, seen, hash));
+      }
+    }
     if (source.platform !== "airbnb") return otherPath(desk, input, source, auth, { subject, body, now, receivedAt, records, base, keep, self: (record) => sameEmail(record, seen, hash) });
   }
   const read = parseAirbnbEmail({ from: email.from, subject, body, receivedAt }, now);
@@ -146,8 +163,25 @@ export async function takeBookingEmail(desk: EmailDesk, input: EmailInput): Prom
     appendBookingEmail(desk.root, { ...base, refused: read.reason, outcome: "refused" });
     return done({ outcome: "refused", reason: read.reason, next: REFUSAL_NEXT[read.reason] });
   }
-  const parsed = read.parsed;
+  return byReader(desk, read.parsed, records, input, body, keep, receivedAt, (record) => sameEmail(record, seen, hash));
+}
+
+/**
+ * A booking email a platform's own reader read (Airbnb's, or Vrbo's instant booking, #263): the listing
+ * is matched (the host is asked once for a new one), then its times go on the cleanings.
+ */
+async function byReader(
+  desk: EmailDesk,
+  parsed: ParsedBookingEmail,
+  records: readonly BookingEmailRecord[],
+  input: EmailInput,
+  body: string,
+  keep: (outcome: BookingEmailOutcome, extra?: Partial<BookingEmailRecord>) => void,
+  receivedAt: string,
+  self: (record: BookingEmailRecord) => boolean,
+): Promise<EmailReply> {
   const engine = desk.engine();
+  const label = labelOf(parsed);
 
   // Matching the property.
   // An email about a booking this property already took (a change or cancellation that doesn't name its listing) is this property's.
@@ -160,18 +194,22 @@ export async function takeBookingEmail(desk: EmailDesk, input: EmailInput): Prom
       keep("mismatch", { parsed });
       const name = desk.place().nickname ?? desk.place().address ?? "this property";
       const shown = parsed.listing ? `‘${parsed.listing}’` : "a listing";
-      engine?.keepHostNote(`booking-email:listing:${normalizeListing(parsed.listing ?? parsed.confirmationCode)}`, `An Airbnb email for ${shown} doesn't match ${name}. Is that listing this property?`);
+      engine?.keepHostNote(`booking-email:listing:${normalizeListing(parsed.listing ?? parsed.confirmationCode)}`, `${aOrAn(label)} ${label} email for ${shown} doesn't match ${name}. Is that listing this property?`);
       return done({
         outcome: "mismatch",
         ...(parsed.listing ? { listing: parsed.listing } : {}),
         next: parsed.listing
-          ? `Ask the host whether the Airbnb listing "${parsed.listing}" is ${name}. If yes, call read_booking_email again with the same email and thisListing: true. If no, it's another property's email: nothing changed here.`
+          ? `Ask the host whether the ${label} listing "${parsed.listing}" is ${name}. If yes, call read_booking_email again with the same email and thisListing: true. If no, it's another property's email: nothing changed here.`
           : `That email doesn't name its listing, so I can't tell it's ${name}'s. Nothing changed.`,
       });
     }
   }
 
-  return settle(desk, parsed, records, input, keep, receivedAt, (record) => sameEmail(record, seen, hash), false);
+  return settle(desk, parsed, records, input, keep, receivedAt, self, false);
+}
+
+function aOrAn(word: string): string {
+  return /^[aeiou]/i.test(word) ? "An" : "A";
 }
 
 /**
@@ -280,7 +318,7 @@ function superseded(records: readonly BookingEmailRecord[], key: string, receive
       record.parsed !== undefined &&
       bookingKey(record.parsed) === key &&
       COUNTED.has(record.outcome) &&
-      ((record.parsed.platform ?? "airbnb") === "airbnb" || record.hostConfirmed === true) &&
+      vouchedFor(record) !== undefined &&
       Date.parse(record.receivedAt) > sent &&
       !self(record),
   );
@@ -485,6 +523,13 @@ async function otherPath(desk: EmailDesk, input: EmailInput, source: BookingSour
     return done({ outcome: "refused", reason: check.reason, field: check.field, next: `${check.message} Nothing changed.` });
   }
   const parsed: ParsedBookingEmail = { ...check.parsed, ...(source.platform === "other" && source.name ? { platformName: source.name } : {}) };
+  // Booking.com's new-booking notice says its number and arrival day in the subject: the agent's fields have to be those (#263, 29 Nov).
+  const notice = source.platform === "booking" ? readBookingComNotice(ctx.subject) : undefined;
+  const against = notice ? noticeMismatch(notice, parsed) : undefined;
+  if (against) {
+    appendBookingEmail(desk.root, { ...ctx.base, refused: "bad-fields", outcome: "refused" });
+    return done({ outcome: "refused", reason: "bad-fields", field: against.field, next: `${against.message} Nothing changed.` });
+  }
   const engine = desk.engine();
   const label = labelOf(parsed);
   const key = bookingKey(parsed);
@@ -522,6 +567,14 @@ async function otherPath(desk: EmailDesk, input: EmailInput, source: BookingSour
   }
   const keepYes = (outcome: BookingEmailOutcome, extra: Partial<BookingEmailRecord> = {}) => ctx.keep(outcome, { ...extra, hostConfirmed: true });
   return settle(desk, parsed, ctx.records, input, keepYes, ctx.receivedAt, ctx.self, true);
+}
+
+/** Where the agent's fields differ from what Booking.com's new-booking subject says, if anywhere. */
+function noticeMismatch(notice: BookingComNotice, parsed: ParsedBookingEmail): { field: string; message: string } | undefined {
+  if (parsed.kind !== notice.kind) return { field: "kind", message: "That email is Booking.com's notice of a new booking, so kind is confirmed." };
+  if (parsed.confirmationCode !== notice.reference) return { field: "reference", message: `The email's subject gives the reservation number ${notice.reference}. Pass it as reference.` };
+  if (parsed.checkIn?.date !== notice.checkIn) return { field: "checkIn", message: `The email's subject gives the arrival day ${notice.checkIn}. Pass it as checkIn.date.` };
+  return undefined;
 }
 
 /** One line for the host: the booking as the agent read it. */

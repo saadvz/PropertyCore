@@ -2470,6 +2470,7 @@ export class LiveDesk {
       issueApproval: (target, fingerprint, next, action = CANCEL_ACTION) => this.approvals.issue(action, target, fingerprint, next),
       redeem: (code, target, fingerprint, action = CANCEL_ACTION) => this.redeemed(this.approvals, code, action, target, fingerprint),
       platformsOn: () => this.bookingPlatformsOn(),
+      vrboReaderOn: () => deskFeatureOn(this.env(), "vrbo-reader"),
       sources: () => this.hub.bookingSources(),
     };
   }
