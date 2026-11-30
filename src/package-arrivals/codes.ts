@@ -3,7 +3,7 @@ import type { Stay } from "../hub/store";
 import type { CodeWindow } from "../locks/adapter";
 import { busyTimes, type OccupyInput } from "../fixer-core/window";
 import type { Order } from "../supply-core/store";
-import { effectiveSeen, supplyKey, type PackagesFile } from "./store";
+import { deliveryKey, effectiveSeen, type PackagesFile } from "./store";
 
 /**
  * Bring-in codes (#241): which codes package arrivals wants on the connected locks now, one per delivery whose
@@ -40,7 +40,7 @@ export function wantedBringInCodes(file: PackagesFile, orders: readonly Order[],
   const wanted: WantedCode[] = [];
   const duringStay: string[] = [];
   for (const order of orders) {
-    const key = supplyKey(order.id);
+    const key = deliveryKey(order.id);
     const arrival = file.arrivals[key];
     const visit = arrival?.visit;
     if (!visit || arrival.broughtIn) continue;
