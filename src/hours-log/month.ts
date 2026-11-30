@@ -3,8 +3,8 @@ import { zonedParts } from "../core/timezone";
 import { DEFAULT_KIND_CODES, type ActivityCode, type RowKind } from "./codes";
 import type { LogKey, RowFact, Timing } from "./fact";
 import { checkLocks, type LockCheck } from "./lockCheck";
-import { OWNER_RULES_VERSION } from "./ownerRules";
-import { DEFAULT_SOURCES, mergeMoments, rawFacts, type PropertyRecords, type RowSource } from "./sources";
+import { CURRENT_RULES, type OwnerRules } from "./ownerRules";
+import { DEFAULT_SOURCES, mergeMoments, rawFacts, sourceFacts, type PropertyRecords, type RowSource } from "./sources";
 import { codeList, type HoursSettings } from "./store";
 
 /**
@@ -62,7 +62,10 @@ export interface Month {
   /** Changes when any row changes, or the owner-row rules do. */
   fingerprint: string;
   rulesVersion: number;
-  /** The month's owner facts before they are merged into rows: what a confirmation keeps. */
+  /**
+   * Every fact the host did in the month, as the records gave it, before the owner rules sort it or a kind is
+   * left out: what a confirmation keeps, so the month can be rebuilt under any later rules with nothing lost.
+   */
   ownerFacts: RowFact[];
 }
 
@@ -72,6 +75,8 @@ export interface BuildOptions {
   kept?: readonly RowFact[];
   /** The row kinds to build with: a month confirmed before #18 has only the kinds it was confirmed with. Unset is every kind. */
   kinds?: ReadonlySet<RowKind>;
+  /** The owner-row rules to build under. Unset is the current rules; tests pass later made-up versions. */
+  rules?: OwnerRules;
 }
 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -104,9 +109,11 @@ export function buildMonth(records: PropertyRecords, month: string, settings: Ho
   const needs: string[] = [];
   const unset = new Map<string, { code: ActivityCode; count: number }>();
   const rows: HoursRow[] = [];
-  const raw = rawFacts(records, options.sources ?? DEFAULT_SOURCES, options.kept ?? [], options.kinds);
+  const rules = options.rules ?? CURRENT_RULES;
+  const sources = options.sources ?? DEFAULT_SOURCES;
+  const raw = rawFacts(records, sources, options.kept ?? [], options.kinds, rules);
   const inMonth = (fact: RowFact) => local(fact.at, timeZone).date.startsWith(`${month}-`);
-  const ownerFacts = raw.filter((fact) => fact.log === "owner" && inMonth(fact));
+  const ownerFacts = sourceFacts(records, sources, options.kept ?? []).filter((fact) => fact.actor === "host" && inMonth(fact));
   const facts = mergeMoments(raw);
   for (const fact of facts) {
     const start = local(fact.at, timeZone);
@@ -133,9 +140,9 @@ export function buildMonth(records: PropertyRecords, month: string, settings: Ho
   needs.push(...locks.needs);
   const logs = logsOf(rows, records);
   const fingerprint = createHash("sha256")
-    .update(JSON.stringify({ rulesVersion: OWNER_RULES_VERSION, columns: settings.columns ?? null, rows }))
+    .update(JSON.stringify({ rulesVersion: rules.version, columns: settings.columns ?? null, rows }))
     .digest("hex");
-  return { month, rows, logs, needs, reconcile, fingerprint, rulesVersion: OWNER_RULES_VERSION, ownerFacts };
+  return { month, rows, logs, needs, reconcile, fingerprint, rulesVersion: rules.version, ownerFacts };
 }
 
 /** A row's id: stable across rebuilds while the record is the same. */

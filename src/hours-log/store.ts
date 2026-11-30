@@ -42,6 +42,8 @@ export interface MonthMark {
   handedOut?: { at: string; fingerprint: string };
   /** The set of row kinds it was confirmed with (codes.ts ROW_KIND_SET). Unset: before #18, so it's built with those kinds only. */
   kindSet?: number;
+  /** When the month went to the host's spreadsheet under an earlier confirmation, oldest first: the next export replaces it. */
+  writtenBefore?: string[];
 }
 
 export interface HoursFile {

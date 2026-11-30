@@ -14,7 +14,7 @@ Some hosts have to prove how much time they spend running their rentals. Today t
 - Everyone else's time goes to their own log: the cleaner, and each pro.
 - The host reviews and confirms each month in agent chat before export.
 - The confirmed month goes to the host's Google Sheet in their own column layout, with no manual edits.
-- Rows are derived. They are rebuilt from the records on every read, so a change to the owner-row rules rebuilds every month.
+- Rows are derived. They are rebuilt from the records on every read, so a change to the owner-row rules rebuilds every month. How a rule change reaches a confirmed or exported month: `docs/superpowers/specs/2026-11-29-hours-rules-rebuild-design.md`.
 
 ## Non-goals
 
