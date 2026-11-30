@@ -9,7 +9,7 @@ import { cameraTokenKey } from "../cameras/accounts";
  * Background-only recording isn't here: the visit log is always written, because it only records and sends nothing.
  */
 
-export const FEATURES = ["visits", "hours", "stay-check", "guest-messages", "packages", "oversight", "booking-platforms", "locks", "guest-codes", "cameras", "bots"] as const;
+export const FEATURES = ["visits", "hours", "stay-check", "guest-messages", "packages", "oversight", "booking-platforms", "locks", "guest-codes", "cameras", "bots", "manager"] as const;
 
 export type Feature = (typeof FEATURES)[number];
 
@@ -26,6 +26,7 @@ export const FEATURE_INFO: Record<Feature, { title: string; covers: string }> = 
   "guest-codes": { title: "Guest codes", covers: "Each stay's own code and leases. Needs Connected locks on for this account." },
   cameras: { title: "Cameras", covers: "The Ring camera connection and its tools. Needs CAMERA_TOKEN_KEY and the three RING_* secrets on the service." },
   bots: { title: "Separate bots", covers: "A Grok bot for each of Cleaner Core, Supply Core and Fixer Core, managed by the Property Core bot." },
+  manager: { title: "House manager", covers: "Standing codes for a manager and their crew, the turnover check against the host's standard, the manager's log, sensor alerts on an empty house, and urgent visit codes. Codes and sensor alerts need Connected locks on for this account." },
 };
 
 export interface FeatureSwitch {

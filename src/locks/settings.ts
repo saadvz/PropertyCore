@@ -26,7 +26,8 @@ export interface StoredDevice {
   offlineSince?: string;
 }
 
-export type StandingRole = "owner" | "co-owner" | "co-host";
+/** manager and crew (#240): a house manager and their crew, with the account's house manager switch on. Their codes work only in turnover windows; a manager's walk-through is an expected visit with its own code. */
+export type StandingRole = "owner" | "co-owner" | "co-host" | "manager" | "crew";
 
 /** A person with a standing code the host named. Their phone is kept for their texts; never a code. */
 export interface StandingPerson {

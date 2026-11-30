@@ -6,6 +6,7 @@ import { GUEST_FRONT_NAMES } from "./guestMessages";
 import { HOURS_FRONT_NAMES } from "./hours";
 import { LOCK_FRONT_NAMES } from "./locks";
 import { OVERSIGHT_FRONT_NAMES } from "./oversight";
+import { MANAGER_TOOL_NAMES as MANAGER_FRONT_NAMES } from "../manager/tools";
 import { PACKAGE_FRONT_NAMES } from "./packages";
 import { STAY_CHECK_FRONT_NAMES } from "./stayCheck";
 import { CHOOSE, SUPPLY_FRONT_NAMES } from "./supplies";
@@ -23,7 +24,7 @@ export interface ToolCaller {
   jobs: readonly Job[];
 }
 
-const PROPERTY_ONLY: ReadonlySet<string> = new Set(["add_property", "set_flows", "remove_bot", ...LOCK_FRONT_NAMES, ...CAMERA_FRONT_NAMES, ...STAY_CHECK_FRONT_NAMES, ...OVERSIGHT_FRONT_NAMES, ...VISITS_FRONT_NAMES, ...GUEST_FRONT_NAMES, ...HOURS_FRONT_NAMES]);
+const PROPERTY_ONLY: ReadonlySet<string> = new Set(["add_property", "set_flows", "remove_bot", ...LOCK_FRONT_NAMES, ...CAMERA_FRONT_NAMES, ...STAY_CHECK_FRONT_NAMES, ...OVERSIGHT_FRONT_NAMES, ...MANAGER_FRONT_NAMES, ...VISITS_FRONT_NAMES, ...GUEST_FRONT_NAMES, ...HOURS_FRONT_NAMES]);
 const CLEANING: ReadonlySet<string> = new Set(CLEANER_TOOL_NAMES);
 
 /** The check tools a routine calls: one left behind in the Property Core chat is told to delete itself. */

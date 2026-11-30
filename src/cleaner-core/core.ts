@@ -4485,6 +4485,8 @@ class Engine implements CleanerCore {
           if (last !== undefined && last !== "cancelled" && log.append({ type: "visit-cancelled", id: `cancel:${visit}:${at}`, at, visit })) this.visitWindowSigs.set(visit, "cancelled");
           continue;
         }
+        // A finished cleaning's window is history: a later change of cleaner or of the usual times doesn't rewrite it (#240).
+        if (job.done && last !== undefined && last !== "cancelled") continue;
         const window = this.visitWindowOf(job);
         if (!window) continue;
         const sig = windowSig(window);
