@@ -4,7 +4,7 @@ import { readGuestFacts, readGuestMessages, type FactSave, type GuestMessageReco
 import { TOPIC_LABELS } from "../guest-messages/facts";
 import { readBookingEmails, type BookingEmailRecord } from "../hub/bookingEmails";
 import type { BookingPlatform } from "../hub/bookingSources";
-import { readGuestCodes, type GuestCodesFile } from "../locks/guestCodes";
+import { readGuestCodes, stayLabel, type GuestCodesFile } from "../locks/guestCodes";
 import { readDoorLocks, type DoorLocksFile } from "../locks/settings";
 import { readOversight } from "../oversight/store";
 import type { ExpectedVisit } from "../oversight/visits";
@@ -95,7 +95,7 @@ export function readHostRecords(root: string): HostRecords {
   const guestCodes = existsSync(join(root, "guest-codes.json")) ? safe(() => readGuestCodes(root)) : undefined;
   return {
     hostSteps: safe(() => readHostSteps(root)) ?? [],
-    guestYes: (safe(() => readGuestMessages(root)) ?? []).filter((record) => (record.event === "reply-approved" || record.event === "late-checkout") && iso(record.at)),
+    guestYes: (safe(() => readGuestMessages(root)) ?? []).filter((record) => (record.event === "reply-approved" || record.event === "late-checkout" || record.event === "arrival-approved") && iso(record.at)),
     factSaves,
     ...(iso(stay?.rulesSavedAt) ? { rulesSavedAt: stay!.rulesSavedAt } : {}),
     bookingYes: (safe(() => readBookingEmails(root)) ?? []).filter((record) => (record.hostConfirmed === true || record.outcome === "called-off") && iso(record.at)),
@@ -201,6 +201,7 @@ export function hostRecordRows(records: HostRecords): RowFact[] {
   for (const text of records.hostTexts) out.push(owner("approve-text", text.at, `Approved a text to ${ROLE_NAMES[text.role] ?? "the cleaner"}`, `Text ${text.id}`));
   for (const record of records.guestYes) {
     if (record.event === "reply-approved") out.push(owner("approve-guest-reply", record.at, "Approved a reply to a guest's message", `Guest message ${record.id}`));
+    else if (record.event === "arrival-approved") out.push(owner("approve-guest-reply", record.at, `Approved the arrival message for ${record.arrival ? stayLabel(record.arrival.checkIn, record.arrival.checkout) : "a stay"}`, `Arrival message ${record.id}`));
     else if (record.lateCheckout) out.push(owner("allow-late-checkout", record.at, `Allowed a late checkout until ${record.lateCheckout.time} on ${record.lateCheckout.checkout}`, `Late checkout ${record.id}`));
   }
   for (const save of records.factSaves) {
