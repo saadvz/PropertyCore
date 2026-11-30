@@ -121,6 +121,21 @@ describe("repair blocks", () => {
     expect(again.filter((n) => n.kind.startsWith("repair-block"))).toEqual([]);
   });
 
+  it("tells the host on the clock pass, once, the moment a calendar read shows a guest booking inside a block", async () => {
+    const w = await setup({ events: [["2026-11-16", "2026-11-21", "Blocked"]] });
+    await twice((input) => w.desk().saveRepairBlock(input), BLOCK);
+    await w.desk().tick();
+    expect((w.state().news ?? []).filter((n) => n.kind === "repair-block-collision")).toEqual([]);
+    // A guest books Thu to Sat inside the block on one site; another flow's calendar read brings it in.
+    serve([["2026-11-16", "2026-11-21", "Blocked"], ["2026-11-19", "2026-11-21"]]);
+    await hubFor(w.root, { now: () => NOW }).readCalendars({ tenantId: "t" });
+    await w.desk().tick();
+    const told = (w.state().news ?? []).filter((n) => n.kind === "repair-block-collision");
+    expect(told).toEqual([expect.objectContaining({ urgent: true, text: "A guest booking (Thu, Nov 19 to Sat, Nov 21) lands inside the repair days Mon, Nov 16 to Fri, Nov 20. Decide whether to move the repairs or the booking." })]);
+    await w.desk().tick();
+    expect((w.state().news ?? []).filter((n) => n.kind === "repair-block-collision")).toHaveLength(1);
+  });
+
   it("lists blocks and who the door is for in get_fixer_state", async () => {
     const w = await setup({ events: [["2026-11-16", "2026-11-21", "Blocked"]] });
     await twice((input) => w.desk().saveRepairBlock(input), BLOCK);

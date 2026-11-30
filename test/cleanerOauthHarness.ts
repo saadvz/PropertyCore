@@ -83,8 +83,12 @@ export const pkce = () => {
   return { verifier, challenge: createHash("sha256").update(verifier).digest("base64url") };
 };
 
-/** `now` is the server's clock for Cleaner Core; OAuth keeps the real clock unless `authNow` is given. */
-export async function hostedApp(extra: NodeJS.ProcessEnv = {}, existing?: { root: string; env: NodeJS.ProcessEnv }, mcpAuth?: McpAuthMode, now?: () => Date, authNow?: () => number) {
+/**
+ * `now` is the server's clock for Cleaner Core; OAuth keeps the real clock unless `authNow` is given.
+ * `alertRetryMs` is how often the server's own timer runs its clock round: the simulator (test/sim) sets it to a
+ * day, so only its own steps run a round.
+ */
+export async function hostedApp(extra: NodeJS.ProcessEnv = {}, existing?: { root: string; env: NodeJS.ProcessEnv }, mcpAuth?: McpAuthMode, now?: () => Date, authNow?: () => number, alertRetryMs?: number) {
   const root = existing?.root ?? tempDir();
   const env = existing?.env ?? hostedEnv(root, extra);
   const inst = installation(root, env);
@@ -102,6 +106,7 @@ export async function hostedApp(extra: NodeJS.ProcessEnv = {}, existing?: { root
     ...(mcpAuth ? { mcpAuth } : {}),
     ...(now ? { now } : {}),
     ...(authNow ? { authNow } : {}),
+    ...(alertRetryMs ? { alertRetryMs } : {}),
     log: (line) => logs.push(line),
   });
   cleanups.push(() => server.close());

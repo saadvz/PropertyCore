@@ -31,7 +31,7 @@ export interface Wake {
   body: string;
 }
 
-export async function multiTenantApp(options: { now?: () => Date; authNow?: () => number; env?: NodeJS.ProcessEnv } = {}) {
+export async function multiTenantApp(options: { now?: () => Date; authNow?: () => number; env?: NodeJS.ProcessEnv; alertRetryMs?: number } = {}) {
   const sms = fakeSms();
   setCleanerTwilioClient(sms);
   setCleanerCalendarFetch(async (url) => ({
@@ -66,6 +66,7 @@ export async function multiTenantApp(options: { now?: () => Date; authNow?: () =
     undefined,
     now,
     options.authNow,
+    options.alertRetryMs,
   );
   const registry = new TenantRegistry(app.root, now);
   let rpc = 0;

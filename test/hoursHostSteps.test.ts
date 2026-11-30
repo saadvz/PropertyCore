@@ -1,7 +1,7 @@
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { V1_ROW_KINDS, DEFAULT_KIND_CODES, ROW_KINDS, ROW_KIND_SET } from "../src/hours-log/codes";
+import { V1_ROW_KINDS, V2_ROW_KINDS, DEFAULT_KIND_CODES, ROW_KINDS, ROW_KIND_SET } from "../src/hours-log/codes";
 import { hoursDeskFor } from "../src/hours-log/desk";
 import { HOST_STEPS_FILE, readHostSteps, recordHostStep } from "../src/hours-log/hostSteps";
 import { buildMonth } from "../src/hours-log/month";
@@ -26,7 +26,8 @@ afterEach(() => {
 
 const OCT = (day: number, hour = 12) => new Date(Date.UTC(2026, 9, day, hour)).toISOString();
 const NOV = (day: number, hour = 15) => new Date(Date.UTC(2026, 10, day, hour)).toISOString();
-const NEW_KINDS = ROW_KINDS.filter((kind) => !V1_ROW_KINDS.has(kind));
+// The host's own steps (#18): the kinds of set 2. Set 3's manager rows (#240) are never the owner's.
+const NEW_KINDS = ROW_KINDS.filter((kind) => !V1_ROW_KINDS.has(kind) && V2_ROW_KINDS.has(kind));
 const OCTOBER_FINGERPRINT = "9a5c8afbed7a805ed31f49edc1b5095cd57e19f7002bd0b58905fc05b500129e";
 
 const lines = (root: string, name: string, records: unknown[]) => {

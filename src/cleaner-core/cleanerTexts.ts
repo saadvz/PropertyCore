@@ -156,6 +156,25 @@ export function movedCleaningBody(address: string, when: { day: string; time: st
   return `Update: the cleaning at ${address} is now ${when.day} at ${when.time}.${code} Reply YES to take it, or NO if you can't.`;
 }
 
+/** "Wednesday, Dec 2 to Friday, Dec 4", or one day. */
+function blockDays(f: { first: string; last: string }): string {
+  return f.first === f.last ? f.first : `${f.first} to ${f.last}`;
+}
+
+/**
+ * Host note (#243): a repair block comes after this cleaning's checkout, so the clean should come after the repairs.
+ * It moves only with move_cleaning, on the host's yes, and the cleaner's YES to the update.
+ */
+export function repairBlockMoveNote(f: { name: string; first: string; last: string; checkout: string; when: { day: string; time: string } }): string {
+  return `At ${f.name}, the repairs on ${blockDays(f)} come after the ${f.checkout} checkout, so the cleaning would be done before the crew. Move it to ${f.when.day} at ${f.when.time}, after the repairs? The cleaner gets an update and has to reply YES.`;
+}
+
+/** Host note (#243): a repair block leaves no time to clean after it before the next guests. */
+export function repairBlockNoRoomNote(f: { name: string; first: string; last: string; checkout: string; checkIn?: { day: string; time: string } }): string {
+  const next = f.checkIn ? `the next guests check in ${f.checkIn.day} at ${f.checkIn.time}` : "the next guests check in";
+  return `At ${f.name}, the repairs on ${blockDays(f)} come after the ${f.checkout} checkout, and ${next}. That leaves under 3 hours to clean after the repairs. Decide whether the repairs end a day sooner or the crew leaves it ready.`;
+}
+
 /** The scheduled reminder. It names the checkout and asks the cleaner when they plan to arrive. */
 export function arrivalReminderBody(address: string, when: { day: string; time: string }): string {
   return `Reminder: cleaning at ${address} on ${when.day}. Checkout is ${when.time}. What time do you plan to arrive?`;
