@@ -86,7 +86,8 @@ function photoFiles(dir: string): { n: number; file: string; ext: string }[] {
   if (!existsSync(dir)) return [];
   return readdirSync(dir)
     .flatMap((file) => {
-      const match = /^(\d{1,2})\.([a-z]+)$/.exec(file);
+      // Up to three digits: a crew job keeps up to 200 photos over its workdays (#243).
+      const match = /^(\d{1,3})\.([a-z]+)$/.exec(file);
       if (!match?.[1] || !match[2] || !SERVED[match[2]]) return [];
       return [{ n: Number(match[1]), file, ext: match[2] }];
     })
@@ -295,7 +296,7 @@ export function servePhoto(root: string, token: string, key: Buffer | undefined,
   if (!key || token.length <= SIGNATURE_LETTERS) return missing;
   const payload = fromLetters(token.slice(0, -SIGNATURE_LETTERS))?.toString("utf8");
   const signature = fromLetters(token.slice(-SIGNATURE_LETTERS));
-  const match = payload ? /^([a-z]{16})\.(\d{1,2})\.(\d{1,15})$/.exec(payload) : null;
+  const match = payload ? /^([a-z]{16})\.(\d{1,3})\.(\d{1,15})$/.exec(payload) : null;
   if (!signature || !match?.[1] || !match[2] || !match[3]) return missing;
   const folder = match[1];
   if (onlyFolders && !onlyFolders.has(folder)) return missing;

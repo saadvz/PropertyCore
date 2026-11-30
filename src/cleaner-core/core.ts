@@ -321,6 +321,11 @@ export type OfferTrigger =
 
 export interface CleanerCoreOptions {
   enabled: boolean;
+  /**
+   * With no next check-in, the latest day a cleaning may move to (move_cleaning). Unset: 7 days past checkout. The
+   * live desk passes the day after a repair block that starts within them, so the clean can follow the repairs (#243).
+   */
+  moveUntil?: (checkoutDate: string) => string;
   property: { id: string; address: string; timeZone: string; defaultCheckout?: string; defaultCheckIn?: string };
   /** Host who confirms times and receives the schedule text. */
   ownerPhone: string;
@@ -4347,7 +4352,7 @@ class Engine implements CleanerCore {
     if (job.nextCheckInDate) {
       const checkin = this.latestFact(job.id, "checkin")?.minutes ?? this.defaultCheckIn;
       if (start > Date.parse(zonedInstant(job.nextCheckInDate, hm(checkin), zone)) - MOVE_CHECK_IN_LEAD_MS) return "into-check-in";
-    } else if (date > addCalendarDays(job.checkoutDate, MOVE_MAX_DAYS)) return "too-far";
+    } else if (date > (this.options.moveUntil?.(job.checkoutDate) ?? addCalendarDays(job.checkoutDate, MOVE_MAX_DAYS))) return "too-far";
     if (checkNow && start <= this.now().getTime()) return "past";
     return undefined;
   }

@@ -34,13 +34,15 @@ import { codeOkNews, codeOkQuestion, codeOkReminder, extendAskNews, extendedNews
 import { insideWindow, latestYmd, nextCheckIn, overlapsStay, visitWindows, type VisitWindow } from "./window";
 import { doorFor, repairBlockProblem, repairBlockStatus, staysForCrew } from "./repairBlock";
 import { crewScheduleProblem, crewWindowAt, crewWindows, type CrewSchedule, type CrewWindow } from "./crewDays";
+import { CREW_DAY_NOTE_MS, CREW_DAY_NOTE_UNTIL_MS, CREW_DAY_PHOTOS, crewAttendance, crewDayFor, MAX_CREW_PHOTOS, nextCrewDay, type CrewDay, type CrewDayDone } from "./crewAttendance";
+import { crewDayDoneAck, crewDayNews } from "./texts";
 import { MAX_VENDOR_HOURS, parseVendorTime } from "./vendorTime";
 import { appendServiceNotice, cleanNoticeText, MAX_NOTICE_BODY, noticeDates, noticeHash, readServiceNotices, senderAddress, type ServiceNoticeInput } from "./serviceNotices";
 import { ROUTINE_NOTHING_TO_DO, ROUTINE_WAIT_TEXTS, routineProposedNext, routineWaitStays, routineWaitYes, standingJobRefusal } from "./texts";
 import { scheduleWords, vendorCalledOffNews, vendorTakenNews, vendorTimeTaken, vendorTooManyQuestion, standingOffQuestion, standingQuestion, vendorConfirmed, vendorConfirmedNews, vendorHeldQuestion, vendorMoved, vendorMovedNews, vendorNoAnswerNews, vendorNoDayNews, vendorProposal, visitWhen, VENDOR_ASKING_HOST } from "./texts";
 import { confirmAskText, confirmedNews, confirmedSentence, confirmHostAsk, confirmQuestion, confirmSoonNext, confirmThanks, noConfirmAtStart, proCodeLinkQuestion, visitSpan, type ConfirmVia } from "./texts";
 import { deskFeatureOn } from "../features/features";
-import { buildVisits } from "../visits/derive";
+import { buildVisits, type VisitRecord } from "../visits/derive";
 import { fixerDue } from "../visits/due";
 import { crewVisit, repairVisit, type WindowEvent } from "../visits/events";
 import { messageEventId, visitLogFor, type VisitLog } from "../visits/store";
@@ -138,8 +140,10 @@ export interface VisitView {
   address?: string;
   estimateCents?: number;
   raised?: { cents: number; waiting: boolean };
-  /** Photos the pro has added. */
+  /** Photos the pro has added: for a crew, today's (#243). */
   photos: number;
+  /** A crew's workday now, YYYY-MM-DD: the page's photos and DONE are for it. */
+  crewDay?: string;
 }
 
 /** A line for the host, sent once the record holding its news is saved. */
@@ -959,13 +963,14 @@ export class FixerDesk {
         if (here.length > 0) pros[trade] = here.map((pro) => ({ proId: pro.id, name: pro.name, ...(pro.preferredFor.some((entry) => entry.trade === trade) ? { rank: rankIn(pro, trade) } : {}) }));
       }
       const drafts = file.pros.filter((pro) => pro.status === "draft").map((pro) => ({ proId: pro.id, name: pro.name, needsYou: proGaps(pro) }));
+      let crewVisits: VisitRecord[] | undefined;
       return ok({
         line: file.offAt ? "Repairs: off." : this.line(file),
         summary: {
           pros,
           ...(drafts.length > 0 ? { drafts } : {}),
           upkeep: file.upkeep.map((item) => ({ upkeepId: item.id, trade: item.trade, what: item.what, schedule: item.schedule, leadDays: item.leadDays, ...(item.proId ? { proId: item.proId } : {}) })),
-          openJobs: file.jobs.filter(isOpen).map((job) => ({ jobId: job.id, trade: job.trade, what: job.what, state: job.state, ...(job.costLineCents !== undefined ? { costLineCents: job.costLineCents } : {}), ...(job.crew ? { crew: job.crew } : {}), ...(job.guest?.answers.length ? { guestAnswer: job.guest.answers.at(-1)!.answer } : {}) })),
+          openJobs: file.jobs.filter(isOpen).map((job) => ({ jobId: job.id, trade: job.trade, what: job.what, state: job.state, ...(job.costLineCents !== undefined ? { costLineCents: job.costLineCents } : {}), ...(job.crew ? { crew: job.crew } : {}), ...(job.crew && job.booking?.hostYes ? { crewDays: this.crewRows(file, job, crewVisits ??= this.derivedVisits() ?? []) } : {}), ...(job.guest?.answers.length ? { guestAnswer: job.guest.answers.at(-1)!.answer } : {}) })),
           costLog: this.costLog(file),
           ...this.blockSummary(file),
           checkInBufferMinutes: file.settings.checkInBufferMinutes,
@@ -2944,6 +2949,8 @@ export class FixerDesk {
         this.delayPass(file, job, notes);
       }
       if (!file.offAt) this.visitPass(file, notes);
+      // A booking on a repair block is told as soon as a calendar read shows it, not only at check_fixes (#243).
+      if (!file.offAt) this.blockPass(file, notes);
       if (!file.offAt) await this.vendorPass(file, notes);
       // A done job's photos go 30 days after done, a cancelled job's 30 days after the cancel.
       prunePhotos(this.root, file.jobs.flatMap((job) => {
@@ -3022,9 +3029,67 @@ export class FixerDesk {
           notes.push(this.fileNews(file, { kind: item.kind, text: item.text }, `fixer:${item.kind}`));
         }
       }
+      this.crewDayNotes(file, derived.visits, notes);
     } catch {
       // The log is a record, not a gate.
     }
+  }
+
+  /**
+   * The host's end-of-day note for each crew workday (#243): once, an hour after its window ends, and only within the
+   * day after. Who came in and left, DONE and the day's photos. The crew is never texted about it.
+   */
+  private crewDayNotes(file: FixerFile, visits: readonly VisitRecord[], notes: HostNote[]): void {
+    const now = this.deps.now().getTime();
+    for (const job of file.jobs) {
+      if (!job.crew || !job.booking?.hostYes || vendorWaiting(job)) continue;
+      if (job.state !== "done" && !liveBooking(job)) continue;
+      for (const row of this.crewRows(file, job, visits)) {
+        const end = Date.parse(row.until);
+        if (now < end + CREW_DAY_NOTE_MS || now >= end + CREW_DAY_NOTE_UNTIL_MS) continue;
+        if (row.status === "ahead" || row.status === "open") continue;
+        const kind = `crew-day:${row.day}`;
+        if (job.news.some((news) => news.kind === kind)) continue;
+        const text = crewDayNews({ proName: this.bookedName(file, job), day: row.day, status: row.status, ...(row.in ? { inAt: row.in.at } : {}), ...(row.out ? { outAt: row.out.at } : {}), ...(row.done ? { doneAt: row.done.at } : {}), photos: row.photos, lock: row.lock, timeZone: this.timeZone() });
+        notes.push(this.news(job, kind, text, `fixer:${job.id}:${kind}`));
+      }
+    }
+  }
+
+  /** A crew job's workdays with each one's attendance (#243). A job finished early has no rows after its DONE. */
+  private crewRows(file: FixerFile, job: Job, visits: readonly VisitRecord[] | undefined): CrewDay[] {
+    if (!job.crew) return [];
+    const rows = crewAttendance({ jobId: job.id, windows: this.crewPlan(file, job.crew).windows, ...(visits ? { visits } : {}), photos: job.photos, days: job.crewDays ?? [], now: this.deps.now() });
+    const doneAt = job.done?.at;
+    return doneAt ? rows.filter((row) => row.from <= doneAt) : rows;
+  }
+
+  /** The visit records derived now, with the account's "visits" switch; undefined when it's off or the log can't be read. */
+  private derivedVisits(): VisitRecord[] | undefined {
+    if (!this.visitsOn()) return undefined;
+    try {
+      const log = this.visitLog();
+      const env = this.deps.env?.();
+      return buildVisits(log.read(), { timeZone: this.timeZone(), codeNames: log.codeNames(), now: this.deps.now(), cameras: Boolean(env && deskFeatureOn(env, "cameras")) }).visits;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** crew_days (#243): each workday of a crew job, with who came in and left, DONE and the end-of-day photos. */
+  crewDays(input: { jobId?: string }): Promise<FixerReply> {
+    return this.guarded(input, () => {
+      const file = this.read();
+      const job = this.jobOf(file, input.jobId);
+      if (!job) return fail(NO_JOB);
+      if (!job.crew) return fail("That job has no crew schedule, so it has no workdays.");
+      const visits = this.derivedVisits();
+      return ok({
+        jobId: job.id,
+        days: this.crewRows(file, job, visits),
+        ...(visits ? {} : { note: "Visit records are off for this account, so who came in and left isn't shown. DONE and photos are." }),
+      });
+    });
   }
 
   /** How many days past the due date a routine vendor's usual hours are looked for (#237). */
@@ -3784,8 +3849,16 @@ export class FixerDesk {
       ...(address && now >= from - ADDRESS_LEAD_MS ? { address } : {}),
       ...(booking.estimateCents !== undefined ? { estimateCents: booking.estimateCents } : {}),
       ...(raised ? { raised: { cents: raised.cents, waiting: !raised.hostYes && raisedPriceHeld(job.costLineCents, booking.estimateCents, raised.cents) } } : {}),
-      photos: job.photos.filter((photo) => photo.from === "pro").length,
+      ...this.pagePhotos(file, job),
     };
+  }
+
+  /** The page's photo count: the visit's, or for a crew, today's (#243). */
+  private pagePhotos(file: FixerFile, job: Job): { photos: number; crewDay?: string } {
+    const mine = job.photos.filter((photo) => photo.from === "pro");
+    const day = job.crew ? this.crewToday(file, job)?.day : undefined;
+    if (!job.crew) return { photos: mine.length };
+    return { photos: mine.filter((photo) => photo.day === day).length, ...(day ? { crewDay: day } : {}) };
   }
 
   /** The pro's done from the visit page, with the amount when given. The page checked the input's shape. */
@@ -3798,9 +3871,20 @@ export class FixerDesk {
       if (input.cents !== undefined && !isInt(input.cents, 0, 2_000_000)) return fail("An amount is $0 to $20,000.");
       if (input.note !== undefined && !isText(input.note, 300)) return fail("Keep the note under 300 characters.");
       const notes: HostNote[] = [];
+      // A crew's DONE on a workday before the last one is that day's (#243): the job stays booked.
+      const crewAt = this.crewToday(file, job);
+      if (crewAt && !crewAt.last) {
+        if (this.markCrewDay(job, crewAt.day, "pro-page")) {
+          const at = job.crewDays!.at(-1)!.at;
+          this.visitLog()?.append({ type: "visit-page", id: `page:${job.id}:done:${at}`, at, visit: crewVisit(job.id, crewAt.day), step: "done" });
+        }
+        this.write(file);
+        return ok({ done: true, dayDone: crewAt.day, jobId: job.id, message: crewDayDoneAck({ next: nextCrewDay(crewAt.windows, crewAt.day) }) });
+      }
+      if (crewAt) this.markCrewDay(job, crewAt.day, "pro-page");
       this.finishJob(file, job, "pro-page", input.note ? redactDigits(input.note).trim() : undefined, notes);
       const doneAt = job.done!.at;
-      this.visitLog()?.append({ type: "visit-page", id: `page:${job.id}:done:${doneAt}`, at: doneAt, visit: repairVisit(job.id), step: "done" });
+      this.visitLog()?.append({ type: "visit-page", id: `page:${job.id}:done:${doneAt}`, at: doneAt, visit: crewAt ? crewVisit(job.id, crewAt.day) : repairVisit(job.id), step: "done" });
       if (input.cents !== undefined) this.logCost(file, job, input.cents, "pro", undefined, notes);
       this.write(file);
       this.syncPros(file);
@@ -3863,11 +3947,13 @@ export class FixerDesk {
       const target = live ?? started[0];
       // Photos on any text from a pro at a visit that has started are kept for that job.
       if (target && input.media && input.media.length > 0) {
-        await this.photosFromText(target, input.media);
+        await this.photosFromText(file, target, input.media);
         this.write(file);
       }
       // DONE and a price count only from a pro who said YES and has not stopped.
       const agreed = people.optedIn(input.from) && !people.stopped(input.from);
+      // A crew's texts are that workday's (#243).
+      const crewAt = target ? this.crewToday(file, target) : undefined;
       if (target) {
         const log = this.visitLog();
         log?.append({
@@ -3877,13 +3963,21 @@ export class FixerDesk {
           direction: "in",
           role: "pro",
           personKey: log.personKey(input.from),
-          visit: repairVisit(target.id),
+          visit: crewAt ? crewVisit(target.id, crewAt.day) : repairVisit(target.id),
           label: isDone(text) && agreed ? "done" : "other",
           body: text,
         });
       }
+      if (isDone(text) && started.length > 0 && agreed && crewAt && !crewAt.last) {
+        // The end of a workday, not of the job: the crew comes back on the next one.
+        this.markCrewDay(target!, crewAt.day, "pro-text");
+        this.write(file);
+        if ((await this.deps.textsAllowed?.()) === true) await this.deps.send?.(input.from, crewDayDoneAck({ next: nextCrewDay(crewAt.windows, crewAt.day) })).catch(() => undefined);
+        return;
+      }
       if (isDone(text) && started.length > 0 && agreed) {
         const notes: HostNote[] = [];
+        if (crewAt) this.markCrewDay(target!, crewAt.day, "pro-text");
         this.finishJob(file, target!, "pro-text", undefined, notes);
         this.write(file);
         await this.tell(notes);
@@ -4010,15 +4104,43 @@ export class FixerDesk {
   }
 
   /** The photos on a DONE text, kept as the job's pro photos while there is room (10 of theirs). */
-  private async photosFromText(job: Job, media: readonly InboundMedia[] | undefined): Promise<void> {
+  private async photosFromText(file: FixerFile, job: Job, media: readonly InboundMedia[] | undefined): Promise<void> {
     if (!media || media.length === 0) return;
     const photos = await downloadPhotos(media, cleanerPhotoFetch(), this.deps.env?.() ?? process.env);
     const key = `fixer:${job.id}`;
     for (const photo of photos) {
-      if (job.photos.filter((entry) => entry.from === "pro").length >= MAX_JOB_PHOTOS) break;
-      if (!storePhoto(this.root, key, photo, 2 * MAX_JOB_PHOTOS)) break;
-      job.photos.push({ id: String(photoCount(this.root, key)), from: "pro", at: this.deps.now().toISOString() });
+      const room = this.photoRoom(file, job);
+      if (room.full) break;
+      if (!storePhoto(this.root, key, photo, room.stored)) break;
+      job.photos.push({ id: String(photoCount(this.root, key)), from: "pro", at: this.deps.now().toISOString(), ...(room.day ? { day: room.day } : {}) });
     }
+  }
+
+  /**
+   * Room for one more of the pro's photos: 10 for a visit, or 10 a workday for a crew, tagged with the day, and at
+   * most 200 for the job (#243). `stored` is the folder's cap, which also holds a cleaner's report photos.
+   */
+  private photoRoom(file: FixerFile, job: Job): { full: boolean; stored: number; day?: string; cap: number } {
+    const mine = job.photos.filter((entry) => entry.from === "pro");
+    const day = job.crew ? this.crewToday(file, job)?.day : undefined;
+    if (!job.crew) return { full: mine.length >= MAX_JOB_PHOTOS, stored: 2 * MAX_JOB_PHOTOS, cap: MAX_JOB_PHOTOS };
+    const today = mine.filter((entry) => entry.day === day).length;
+    return { full: today >= CREW_DAY_PHOTOS || mine.length >= MAX_CREW_PHOTOS, stored: MAX_CREW_PHOTOS + MAX_JOB_PHOTOS, cap: CREW_DAY_PHOTOS, ...(day ? { day } : {}) };
+  }
+
+  /** A crew job's workday now (#243): today's, else the latest one started, with whether it's the last. */
+  private crewToday(file: FixerFile, job: Job): { day: string; last: boolean; windows: CrewWindow[] } | undefined {
+    if (!job.crew) return undefined;
+    const { windows } = this.crewPlan(file, job.crew);
+    const at = crewDayFor(windows, this.deps.now(), this.today());
+    return at && { ...at, windows };
+  }
+
+  /** Marks a crew's workday done, once (#243). True when it was new. */
+  private markCrewDay(job: Job, day: string, by: CrewDayDone["by"]): boolean {
+    if ((job.crewDays ?? []).some((entry) => entry.day === day)) return false;
+    job.crewDays = [...(job.crewDays ?? []), { day, at: this.deps.now().toISOString(), by }];
+    return true;
   }
 
   /** One photo from the visit page, already stripped of its location data, kept as the job's next number. */
@@ -4029,13 +4151,14 @@ export class FixerDesk {
       const job = this.pageJob(file, tokenHash(token));
       if ("isError" in job) return job;
       const key = `fixer:${job.id}`;
-      // Only the pro's own photos count toward their 10; the cleaner's report may hold 10 more.
-      const full = `This visit already has ${MAX_JOB_PHOTOS} photos.`;
-      if (job.photos.filter((entry) => entry.from === "pro").length >= MAX_JOB_PHOTOS) return fail(full);
-      if (!storePhoto(this.root, key, photo, 2 * MAX_JOB_PHOTOS)) return fail(full);
-      job.photos.push({ id: String(photoCount(this.root, key)), from: "pro", at: this.deps.now().toISOString() });
+      // Only the pro's own photos count toward their 10 (a crew's, 10 a workday); the cleaner's report may hold 10 more.
+      const room = this.photoRoom(file, job);
+      const full = job.crew ? `Today already has ${room.cap} photos.` : `This visit already has ${MAX_JOB_PHOTOS} photos.`;
+      if (room.full) return fail(full);
+      if (!storePhoto(this.root, key, photo, room.stored)) return fail(full);
+      job.photos.push({ id: String(photoCount(this.root, key)), from: "pro", at: this.deps.now().toISOString(), ...(room.day ? { day: room.day } : {}) });
       this.write(file);
-      return ok({ saved: true, photos: job.photos.filter((entry) => entry.from === "pro").length });
+      return ok({ saved: true, photos: job.photos.filter((entry) => entry.from === "pro" && (!job.crew || entry.day === room.day)).length });
     });
   }
 

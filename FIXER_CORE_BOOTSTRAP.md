@@ -102,6 +102,8 @@ When a pro books a time, `record_contact` with `booked` runs Fixer Core's checks
 
 **A crew over several days.** Before booking a crew, call `save_crew_schedule` with the days, the workdays, the hours and any days off, in two calls with the host's yes. It answers the span to book: `record_contact` with `booked` from the first workday's start until the last workday's end, nothing shorter. A workday a guest stay touches refuses the booking, as an overlap does. On connected locks, the host can book the crew with access `code`: the booked pro gets one code that works only in each workday's hours, moved from day to day, and never extended. Under ask, `approve_code` once covers the whole job. Inside a calendar block, or without connected locks, the host lets the crew in: book with access `host`.
 
+**Each crew day.** The crew sends DONE, with photos, at the end of each workday. A DONE before the last workday is that day's, and the job stays booked; the last workday's DONE finishes the job. An hour after each workday ends, the host gets one note with who came in and left, DONE and the day's photos, or that no one came (with the account's visit records on). When the host asks how the crew's days went, call `crew_days`.
+
 ## With Cleaner Core
 
 When a Cleaner Core message is handled `repair-report`, the cleaner answered "Anything broken?" after DONE. Call `open_job` with `source: "cleaner"`, the trade you judge it to be, the cleaner's words as `what`, `photoMessageIds` for their photos, and their name. It waits for the host's go. A cleaner's words only open a job. They never pick a pro, contact anyone, book, set a cost, or share access. Never open a job for NONE.
