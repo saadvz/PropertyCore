@@ -8,10 +8,11 @@ import { readCameras } from "../cameras/accounts";
 import { runHostAlerts, type AlertSink, type AlertSource, type HostAlert } from "../host-alerts/clock";
 import { HostAlertLedger } from "../host-alerts/ledger";
 import { ALERT_KINDS, routineFor, type AlertKind, type BotRoutine, type RoutineId } from "../host-alerts/routes";
-import { cameraHealthSource, localHour, localToday, oversightSource, packageSource, stayNightSource } from "../host-alerts/sources";
+import { arrivalSource, cameraHealthSource, localHour, localToday, oversightSource, packageSource, stayNightSource } from "../host-alerts/sources";
 import { readHubFile } from "../hub/store";
 import { PackageDesk } from "../package-arrivals/desk";
 import { cameraDeskFor } from "./cameras";
+import { hostedGuestDesk } from "./guestMessages";
 import { noteQuiet } from "./botTools";
 import { fixerDesk } from "./fixer";
 import { holder, team } from "./jobDeps";
@@ -20,7 +21,8 @@ import { oversightDeskOf } from "./oversight";
 
 /**
  * Host alerts on a clock (#250): for each property, the same-day check (#240), the nightly stay check (#239),
- * packages not seen by 9 PM (#241) and camera health (#239), each behind its own feature's flag. Every alert that's
+ * packages not seen by 9 PM (#241), camera health (#239) and arrival messages ready to send (#242), each behind its
+ * own feature's flag. Every alert that's
  * due goes to the routine its kind is routed to. On an account with one bot that is the account's Alerts routine: a
  * note in Cleaner Core's check_now when cleaning runs at the property, else in Fixer Core's check_fixes. On a team,
  * where a core has its own bot, it is one wake-up for the Property Core bot or the Supply Core bot, which reads the
@@ -30,7 +32,7 @@ import { oversightDeskOf } from "./oversight";
 /** The same-day check runs from 7 AM to midnight at the property (a miss is due by 8 PM, or an hour after a late window). */
 export const OVERSIGHT_FROM_HOUR = 7;
 /** How often each kind runs per property. Camera health runs every tick, as it did on the camera clock. */
-export const EVERY_MS: Record<AlertKind, number> = { oversight: 15 * 60_000, packages: 15 * 60_000, "stay-night": 5 * 60_000, "camera-health": 0 };
+export const EVERY_MS: Record<AlertKind, number> = { oversight: 15 * 60_000, packages: 15 * 60_000, "stay-night": 5 * 60_000, "camera-health": 0, arrival: 5 * 60_000 };
 
 export { WAKE_RETRY_MS };
 
@@ -160,8 +162,8 @@ function camerasPicked(root: string): boolean {
 /** The sources that run at this property on this pass, each behind the account's own switch for its feature (featureOn). */
 function sourcesFor(h: HostedCleaner, tenant: Tenant, property: Property, root: string, ledger: HostAlertLedger, now: Date, routes: (kind: AlertKind) => RoutineId): AlertSource[] {
   const env = h.baseEnv();
-  const on = (feature: "cameras" | "oversight" | "packages" | "stay-check") => featureOn(tenant, feature, env);
-  if (!on("cameras") && !on("oversight") && !on("packages")) return [];
+  const on = (feature: "cameras" | "oversight" | "packages" | "stay-check" | "arrival-drafts") => featureOn(tenant, feature, env);
+  if (!on("cameras") && !on("oversight") && !on("packages") && !on("arrival-drafts")) return [];
   const at = now.getTime();
   const sources: AlertSource[] = [];
   const path = hostNotePath(property);
@@ -183,6 +185,10 @@ function sourcesFor(h: HostedCleaner, tenant: Tenant, property: Property, root: 
   if (tells("packages") && on("packages") && property.flows.supplies.on && dueToRun(root, "packages", at)) {
     // Its own desk, not packageDeskFor's cached one: that one keeps the deps it was first made with.
     sources.push(packageSource(new PackageDesk(root, { now: () => now }), label));
+  }
+  // Arrival messages (#242): a stay's draft is due two days before check-in, or at once for a booking made later.
+  if (tells("arrival") && on("arrival-drafts") && anyFlowOn(property) && dueToRun(root, "arrival", at)) {
+    sources.push(arrivalSource(hostedGuestDesk(h, tenant, property, () => now)));
   }
   return sources;
 }

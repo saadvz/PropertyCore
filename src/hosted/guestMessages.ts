@@ -4,7 +4,8 @@ import type { Tenant } from "../cleaner-core/hosted/registry";
 import type { HostedCleaner } from "../cleaner-core/hosted/router";
 import { parseAirbnbMessage } from "../guest-messages/airbnbMessage";
 import { guestDeskFor } from "../guest-messages/desk";
-import { GUEST_TOOL_NAMES, GUEST_TOOLS, handleGuestTool } from "../guest-messages/tools";
+import { ARRIVAL_TOOL_NAMES, ARRIVAL_TOOLS, GUEST_TOOL_NAMES, GUEST_TOOLS, handleGuestTool } from "../guest-messages/tools";
+import { lockAdapter } from "../locks/registry";
 import { normalizeListing, type BookingEmailInput } from "../hub/airbnbEmail";
 import { readBookingEmails, rebuildBookings } from "../hub/bookingEmails";
 import { readHubFile } from "../hub/store";
@@ -17,26 +18,41 @@ import type { FrontReply } from "./serviceTools";
  * guest: the host pastes each approved reply into Airbnb. Sending through booking software waits on #239.
  */
 
-export const GUEST_FRONT_NAMES: ReadonlySet<string> = GUEST_TOOL_NAMES;
+export const GUEST_FRONT_NAMES: ReadonlySet<string> = new Set([...GUEST_TOOL_NAMES, ...ARRIVAL_TOOL_NAMES]);
 
 /** Said on initialize after Property Core's own line, while the account's switch is on. */
 export const GUEST_MESSAGES_INSTRUCTION =
   "When the host's email is connected, pass each Airbnb guest-message email to read_guest_message as it arrives, exactly as received, and follow its next. Never pass a reservation email there. Don't ask the host for house facts up front: when a guest asks something nothing saved answers, ask the host what to say, never drafting with blanks or made-up details, also for a question the host pastes in, and on their okay keep the answer with save_guest_facts so the next guest gets a draft. House rules are one list, in get_house_rules. Nothing reaches a guest from Property Core: the host pastes each approved reply into Airbnb.";
 
+/** Said on initialize after Property Core's own line, while the account's arrival drafts switch is on (#242). */
+export const ARRIVAL_DRAFTS_INSTRUCTION =
+  "Each stay's arrival message is drafted from the host's house facts and rules two days before check-in, or at once for a later booking. When a note says one is ready, call get_arrival_drafts, show the host that stay's draft, and record their yes with save_arrival_message. Never put a door code in it: the host swaps the placeholder for the code as they paste the message into the booking site.";
+
 const anyFlowOn = (property: Property) => property.flows.cleaning.on || property.flows.supplies.on || property.flows.fixer.on;
 
-/** The guest tools as tools/list shows them: while the account's switch is on and any property runs a flow. */
+/** The guest tools as tools/list shows them: while the account's switch for them is on and any property runs a flow. */
 export function listedGuestFront(h: HostedCleaner, tenant: Tenant): Record<string, unknown>[] {
-  if (!featureOn(tenant, "guest-messages", h.baseEnv()) || !tenant.properties.some(anyFlowOn)) return [];
-  return [...GUEST_TOOLS];
+  if (!tenant.properties.some(anyFlowOn)) return [];
+  const env = h.baseEnv();
+  return [...(featureOn(tenant, "guest-messages", env) ? GUEST_TOOLS : []), ...(featureOn(tenant, "arrival-drafts", env) ? ARRIVAL_TOOLS : [])];
+}
+
+/** True when this account's guest codes are on (#262): an arrival message's code then comes from the stay's private link. */
+export function guestCodesOnFor(h: HostedCleaner, tenant: Tenant): boolean {
+  return featureOn(tenant, "guest-codes", h.baseEnv()) && Boolean(lockAdapter());
+}
+
+/** The guest desk for one property on the shared service. */
+export function hostedGuestDesk(h: HostedCleaner, tenant: Tenant, property: Property, now: () => Date = () => h.now()) {
+  return guestDeskFor(propertyFolder(h.dataRoot, tenant.id, property), { now, guestCodesOn: () => guestCodesOnFor(h, tenant) });
 }
 
 /** Answers one guest tool for the property it names. */
 export function guestCall(h: HostedCleaner, tenant: Tenant, property: Property, name: string, args: Record<string, unknown>): FrontReply {
-  if (!featureOn(tenant, "guest-messages", h.baseEnv())) return { text: "Guest messages aren't available yet.", isError: true };
-  if (!anyFlowOn(property)) return { text: `Nothing runs at ${property.label} yet, so it has no guest messages.`, isError: true };
-  const desk = guestDeskFor(propertyFolder(h.dataRoot, tenant.id, property), { now: () => h.now() });
-  return handleGuestTool(desk, name, args) ?? { text: "Guest messages couldn't answer that.", isError: true };
+  const arrival = ARRIVAL_TOOL_NAMES.has(name);
+  if (!featureOn(tenant, arrival ? "arrival-drafts" : "guest-messages", h.baseEnv())) return { text: arrival ? "Arrival message drafts aren't available yet." : "Guest messages aren't available yet.", isError: true };
+  if (!anyFlowOn(property)) return { text: `Nothing runs at ${property.label} yet, so it has no ${arrival ? "arrival messages" : "guest messages"}.`, isError: true };
+  return handleGuestTool(hostedGuestDesk(h, tenant, property), name, args) ?? { text: "Guest messages couldn't answer that.", isError: true };
 }
 
 /**
