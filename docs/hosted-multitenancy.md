@@ -294,6 +294,14 @@ Behind each account's switch:
   them, and the agent drafts a reply from only those. `guest-facts.json`, `guest-messages.jsonl` (append-only,
   door codes removed) and `guest-approvals.json` are in the property's folder. Nothing reaches a guest from
   Property Core: the host pastes each approved reply into Airbnb.
+- **Arrival drafts (`arrival-drafts`).** `get_arrival_drafts` and `save_arrival_message`, listed when any property
+  runs a flow, and the arrival-drafts instruction on connect. Each upcoming stay (booking emails and calendar stays,
+  never a block) gets an arrival message drafted from the house facts and house rules in the host's words, with the
+  stay's own dates and times and a placeholder for the door code. Where Cleaner Core or Fixer Core runs at the
+  property, the host-alert clock (#250) tells the agent once when a stay's draft is due: two days before check-in,
+  at once for a later booking, and again only if the stay's dates or times change before check-in. The host's
+  approval of the exact text is kept in `guest-messages.jsonl`. Nothing reaches a guest from Property Core: the host
+  pastes the message into the booking site and adds the code.
 - **Package arrivals (`packages`).** `check_packages`, `mark_package_seen`, `plan_bring_in`, `mark_brought_in` and
   `save_package_settings`, listed when any property runs Supply Core. Expected deliveries are read from Supply
   Core's placed orders; `packages.json` keeps when each was seen and how, the bring-in visit and the host's

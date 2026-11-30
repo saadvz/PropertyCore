@@ -7,8 +7,10 @@ import { ConfirmationBook } from "../operator/confirmations";
 import { parseAirbnbMessage, type MessageRefusal, type ParsedGuestMessage } from "./airbnbMessage";
 import { rulesForGuests } from "../house-rules/merge";
 import { asksLateCheckout, factProblem, holdsDoorCode, isFactTopic, matchFacts, MAX_OTHER_FACTS, TOPIC_LABELS, type FactText, type GuestFact, type GuestFactTopic } from "./facts";
+import { arrivalDraft, arrivalDue, arrivalDueAt, arrivalFingerprint, arrivalStays, checkInWords, codeSourceFor, CODE_PLACEHOLDER, noteLabel, type ArrivalStay } from "./arrival";
 import {
   appendGuestMessage,
+  arrivalEvents,
   GUEST_APPROVALS_FILE,
   GuestFactsFileError,
   lateCheckoutFor,
@@ -33,10 +35,15 @@ export interface GuestReply {
 
 export interface GuestDeskDeps {
   now: () => Date;
+  /** True when this account's guest codes are on (#262), so an arrival message's door code comes from the stay's own private link. */
+  guestCodesOn?: () => boolean;
 }
 
 const MAX_BODY = 50_000;
 const REPLY_ACTION = "guest-reply";
+const ARRIVAL_ACTION = "arrival-message";
+/** get_arrival_drafts lists stays whose draft is due within this long, unless one stay is asked for. */
+const ARRIVAL_LIST_MS = 14 * 24 * 3600_000;
 const MAX_REPLY = 2000;
 
 /**
@@ -294,6 +301,183 @@ export class GuestMessagesDesk {
       appendGuestMessage(this.root, { at: now, id, event: "reply-approved", reply: text });
       return ok({ approved: true, messageId: id, reply: text, next: "Paste this reply into the guest's Airbnb thread. Nothing was sent from here." });
     });
+  }
+
+  // ---- Arrival messages (#242) ----
+
+  private timeZone(): string | undefined {
+    return this.hub()?.property.timeZone || undefined;
+  }
+
+  private arrivals(records: readonly GuestMessageRecord[]): ArrivalStay[] {
+    const property = this.hub()?.property;
+    return property ? arrivalStays(this.root, property, records, this.deps.now()) : [];
+  }
+
+  /** The house facts and rules an arrival message is built from, and the topics the host passed on. */
+  private arrivalFacts(): { facts: FactText[]; skipped: GuestFactTopic[]; rulesUnreadable: boolean } {
+    const rules = rulesForGuests(this.root, this.deps.now());
+    const file = readGuestFacts(this.root);
+    return { facts: [...file.facts.filter((fact) => fact.topic !== "rules"), ...rules.rules.map((text) => ({ topic: "rules" as const, text }))], skipped: file.skipped, rulesUnreadable: Boolean(rules.unreadable) };
+  }
+
+  private codeSource(key: string) {
+    return codeSourceFor(this.root, key, this.deps.guestCodesOn?.() === true);
+  }
+
+  /** Where a stay's arrival message stands: not due yet, ready, approved, approved but the stay changed since, or the host's own. */
+  private arrivalStatus(stay: ArrivalStay, records: readonly GuestMessageRecord[]): "not-due-yet" | "ready" | "approved" | "changed-since-approved" | "host-writing" {
+    const events = arrivalEvents(records, stay.key);
+    if (events.skipped) return "host-writing";
+    if (events.approved) return events.approved.arrival?.fingerprint === arrivalFingerprint(stay) ? "approved" : "changed-since-approved";
+    return this.deps.now().getTime() >= arrivalDueAt(stay) ? "ready" : "not-due-yet";
+  }
+
+  /**
+   * get_arrival_drafts: each upcoming stay's arrival message, drafted now from the host's facts and rules and the
+   * stay's own dates and times. Every stay whose draft is due within 14 days, or the one stay asked for.
+   */
+  arrivalDrafts(input: { stay?: unknown } = {}): GuestReply {
+    return this.guarded(() => {
+      const timeZone = this.timeZone();
+      if (!timeZone) return fail("Save the property's time zone first, so each stay's dates and times are right.");
+      const records = readGuestMessages(this.root);
+      const all = this.arrivals(records);
+      const asked = typeof input.stay === "string" && input.stay.trim() ? input.stay.trim().toUpperCase() : undefined;
+      const now = this.deps.now().getTime();
+      const picked = asked ? all.filter((stay) => stay.key.toUpperCase() === asked) : all.filter((stay) => arrivalDueAt(stay) - now <= ARRIVAL_LIST_MS);
+      if (asked && !picked.length) return fail("No upcoming stay with that key. Call get_arrival_drafts with no stay to see them.");
+      const { facts, skipped, rulesUnreadable } = this.arrivalFacts();
+      const nickname = this.hub()?.property.nickname;
+      const missing = new Set<GuestFactTopic>();
+      const missingTimes = new Set<string>();
+      const codes = new Set<string>();
+      const stays = picked.map((stay) => {
+        const code = this.codeSource(stay.key);
+        const draft = arrivalDraft({ stay, timeZone, ...(nickname ? { nickname } : {}), facts, code });
+        const status = this.arrivalStatus(stay, records);
+        const approved = arrivalEvents(records, stay.key).approved?.reply;
+        const gaps = draft.missing.filter((topic) => !skipped.includes(topic));
+        for (const topic of gaps) missing.add(topic);
+        for (const time of draft.missingTimes) missingTimes.add(time);
+        codes.add(code);
+        return {
+          stay: stay.key,
+          label: stay.label,
+          checkIn: stay.checkIn,
+          checkout: stay.checkout,
+          ...(stay.checkInTime ? { checkInTime: stay.checkInTime } : {}),
+          ...(stay.checkoutTime ? { checkoutTime: stay.checkoutTime } : {}),
+          ...(stay.guests !== undefined ? { guests: stay.guests } : {}),
+          source: stay.source,
+          dueAt: new Date(arrivalDueAt(stay)).toISOString(),
+          status,
+          code,
+          draft: draft.text,
+          ...(approved ? { approved } : {}),
+          ...(gaps.length ? { missing: gaps } : {}),
+        };
+      });
+      const later = all.length - stays.length;
+      const steps = [
+        stays.length ? undefined : "No stay's arrival message is due in the next two weeks.",
+        "Each draft is the host's own saved house facts and house rules, with the stay's dates and times. Only what's there may go in it: add nothing the host didn't say, and never a door code.",
+        missing.size
+          ? `Nothing is saved yet for ${[...missing].map((topic) => TOPIC_LABELS[topic]).join(", ")}, which guests need on arrival. Before you show a draft, ask the host what to tell guests about ${missing.size === 1 ? "it" : "each"} (they can skip any). On their okay, keep each answer with save_guest_facts in their words, then call get_arrival_drafts again so the draft has it. A topic they skip stays out.`
+          : undefined,
+        missingTimes.size ? `No usual ${[...missingTimes].join(" or ")} is saved, so a draft without one gives the date only. If the host tells you their usual times, keep them with save_property.` : undefined,
+        rulesUnreadable ? "The house rules record can't be read right now, so the drafts leave house rules out. Tell the host it needs a look." : undefined,
+        "Show the host a draft exactly as it reads. If they change the wording, use their version. Then call save_arrival_message with the stay and the exact text for a code, and again with that code only after their yes.",
+        codes.has("guest-code") ? `Where the draft says ${CODE_PLACEHOLDER["guest-code"]}, the host copies the stay's code from the private link they got when it went on the lock (guest_code_link makes a new one). Never ask for the code or repeat it.` : undefined,
+        codes.has("host") ? `Where the draft says ${CODE_PLACEHOLDER.host}, the host adds the code they give guests as they paste it. If the guest doesn't need a code, they take that line out. Never ask for the code or repeat it.` : undefined,
+        "Nothing is sent to a guest from here: the host pastes the approved message into the booking site.",
+        later > 0 ? `${later} later ${later === 1 ? "stay's draft isn't" : "stays' drafts aren't"} listed yet; pass stay to see one.` : undefined,
+      ].filter(Boolean);
+      return ok({ stays, next: steps.join(" ") });
+    });
+  }
+
+  /**
+   * save_arrival_message: the arrival message the host approved for one stay. The first call previews it with a code;
+   * the second, with the code after the host's yes, records it. `skip` records that the host writes it themselves.
+   */
+  saveArrival(input: { stay?: unknown; text?: unknown; confirmation?: unknown; skip?: unknown }): GuestReply {
+    return this.guarded(() => {
+      const records = readGuestMessages(this.root);
+      const asked = typeof input.stay === "string" ? input.stay.trim().toUpperCase() : "";
+      const stay = asked ? this.arrivals(records).find((item) => item.key.toUpperCase() === asked) : undefined;
+      if (!stay) return fail("No upcoming stay with that key. Pass the stay get_arrival_drafts returned.");
+      const now = this.deps.now();
+      const ref = { stay: stay.key, checkIn: stay.checkIn, checkout: stay.checkout, fingerprint: arrivalFingerprint(stay) };
+      const id = `ar_${createHash("sha256").update(stay.key).digest("hex").slice(0, 12)}`;
+      if (input.skip === true) {
+        appendGuestMessage(this.root, { at: now.toISOString(), id, event: "arrival-skipped", arrival: ref });
+        return ok({ skipped: true, stay: stay.key, next: `Noted that the host writes the arrival message for ${stay.label} themselves. I won't remind them about it.` });
+      }
+      if (typeof input.text !== "string" || !input.text.trim()) return fail("Give the message exactly as the host will paste it.");
+      const text = input.text.trim();
+      if (text.length > MAX_REPLY) return fail(`Keep the arrival message under ${MAX_REPLY} characters.`);
+      if (holdsDoorCode(text)) return fail("That message looks like it holds a door code, so it wasn't saved. Keep the placeholder in its place: the host adds the code as they paste it.");
+      const fingerprint = createHash("sha256").update(`${ref.fingerprint}\n${text}`).digest("hex");
+      const code = typeof input.confirmation === "string" ? input.confirmation.trim() : "";
+      if (!code) {
+        const question = `Approve this arrival message for ${stay.label}? "${text}"`;
+        return ok({ stay: stay.key, preview: text, confirmation: this.approvals.issue(ARRIVAL_ACTION, stay.key, fingerprint, question), next: "Show the host the message exactly as it reads here. Only after their yes, call save_arrival_message again with the same stay, the same text and this code. Nothing is sent to a guest from here." });
+      }
+      try {
+        this.approvals.redeem(code, ARRIVAL_ACTION, stay.key, fingerprint);
+      } catch {
+        return fail("That approval has expired or doesn't match this message. Show the host the message and ask again.");
+      }
+      appendGuestMessage(this.root, { at: now.toISOString(), id, event: "arrival-approved", reply: text, arrival: ref });
+      const placeholder = text.includes(CODE_PLACEHOLDER["guest-code"]) ? " Have them swap the placeholder for the code from their private link as they paste." : text.includes(CODE_PLACEHOLDER.host) ? " Have them swap the placeholder for the guest's door code as they paste." : "";
+      return ok({ approved: true, stay: stay.key, message: text, next: `Saved. The host pastes this into the guest's booking thread.${placeholder} Nothing was sent from here.` });
+    });
+  }
+
+  /**
+   * The arrival messages due now, for the host-alert clock (#250): a stay's draft once it's two days before check-in
+   * (at once for a later booking, same-day ones included), and again if the stay's dates or times change before
+   * check-in. A stay the host writes themselves, or whose approved message still fits, is left alone. Read only:
+   * `markArrivalsTold` records them.
+   */
+  dueArrivals(): { id: string; text: string; ref: { stay: string; checkIn: string; checkout: string; fingerprint: string } }[] {
+    const timeZone = this.timeZone();
+    if (!timeZone) return [];
+    let records: GuestMessageRecord[];
+    try {
+      records = readGuestMessages(this.root);
+    } catch {
+      return [];
+    }
+    const now = this.deps.now();
+    const out: { id: string; text: string; ref: { stay: string; checkIn: string; checkout: string; fingerprint: string } }[] = [];
+    for (const stay of this.arrivals(records)) {
+      if (!arrivalDue(stay, now)) continue;
+      const fingerprint = arrivalFingerprint(stay);
+      const events = arrivalEvents(records, stay.key);
+      if (events.skipped) continue;
+      const last = [events.told, events.approved].filter(Boolean).sort((a, b) => a!.at.localeCompare(b!.at)).pop();
+      if (last?.arrival?.fingerprint === fingerprint || events.approved?.arrival?.fingerprint === fingerprint) continue;
+      // A change once the guest has checked in isn't news for the arrival message.
+      if (last && now.getTime() >= Date.parse(stay.from)) continue;
+      const ref = { stay: stay.key, checkIn: stay.checkIn, checkout: stay.checkout, fingerprint };
+      const id = `arrival:${createHash("sha256").update(fingerprint).digest("hex").slice(0, 16)}`;
+      const when = checkInWords(stay, timeZone, now);
+      const label = noteLabel(stay, timeZone);
+      const soon = Date.parse(stay.from) - now.getTime() < 24 * 3600_000;
+      const text = last
+        ? `The booking for ${label} changed${events.approved ? " after the host approved its arrival message" : ""}, so the arrival message needs new dates or times. They check in ${when}. Call get_arrival_drafts, show the host the updated draft, and ask whether it's good to send.`
+        : `The arrival message for ${label} is ready. They check in ${when}${soon ? ", so it's worth sending soon" : ""}. Call get_arrival_drafts, show the host this stay's draft, and ask whether it's good to send.`;
+      out.push({ id, text, ref });
+    }
+    return out;
+  }
+
+  /** Records that the host's agent was told about these arrival messages, so each is told once. */
+  markArrivalsTold(refs: readonly { stay: string; checkIn: string; checkout: string; fingerprint: string }[]): void {
+    const at = this.deps.now().toISOString();
+    for (const ref of refs) appendGuestMessage(this.root, { at, id: `ar_${createHash("sha256").update(ref.stay).digest("hex").slice(0, 12)}`, event: "arrival-told", arrival: { ...ref } });
   }
 }
 

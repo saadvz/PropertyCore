@@ -1,13 +1,14 @@
 import { zonedParts } from "../core/timezone";
 import { addCalendarDays } from "../hub/calendar";
 import type { CameraDesk } from "../cameras/desk";
+import type { GuestMessagesDesk } from "../guest-messages/desk";
 import type { OversightDesk } from "../oversight/desk";
 import type { PackageDesk } from "../package-arrivals/desk";
 import type { AlertSource, DueItem } from "./clock";
 import type { HostAlertLedger } from "./ledger";
 
 /**
- * The four producers as the host-alert clock reads them (#250). Each says what's due, read only, and how to mark it
+ * The producers as the host-alert clock reads them (#250), and arrival messages (#242). Each says what's due, read only, and how to mark it
  * told in the producer's own record. None of them decides anything new: the producers' own rules stand.
  */
 
@@ -94,5 +95,17 @@ export function cameraHealthSource(desk: CameraDesk): AlertSource {
   return {
     kind: "camera-health",
     due: (): DueItem[] => desk.dueNotes().map((note) => ({ alert: { id: note.id, kind: "camera-health" as const, text: note.text }, commit: () => desk.markTold([note.id]) })),
+  };
+}
+
+/**
+ * Arrival messages (#242): each stay's draft once it's due (two days before check-in, at once for a later booking),
+ * and again if the stay's dates or times change before check-in, each told once through guest-messages.jsonl's own
+ * arrival-told records. The note holds no draft, only the stay's dates: the agent reads the draft with get_arrival_drafts.
+ */
+export function arrivalSource(desk: GuestMessagesDesk): AlertSource {
+  return {
+    kind: "arrival",
+    due: (): DueItem[] => desk.dueArrivals().map(({ id, text, ref }) => ({ alert: { id, kind: "arrival" as const, text }, commit: () => desk.markArrivalsTold([ref]) })),
   };
 }

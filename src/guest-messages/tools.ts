@@ -62,15 +62,41 @@ const REPLY = {
   },
 };
 
+const ARRIVALS = {
+  name: "get_arrival_drafts",
+  title: "Arrival message drafts",
+  description:
+    "Each upcoming stay's arrival message, drafted from the host's saved house facts and house rules in their own words, with the stay's own dates and times, and a placeholder where the door code goes. Lists every stay whose draft is due in the next two weeks (a draft is due two days before check-in, or at once for a later booking), or pass stay for one. Says what's missing and what to ask the host. Call it when a note says an arrival message is ready, or when the host asks. Nothing is sent to a guest from here.",
+  inputSchema: { type: "object", properties: { stay: { type: "string", maxLength: 60, description: "One stay's key, from an earlier get_arrival_drafts." } }, additionalProperties: false },
+};
+
+const SAVE_ARRIVAL = {
+  name: "save_arrival_message",
+  title: "Approve an arrival message",
+  description:
+    "Records the arrival message the host approved for one stay, by the stay get_arrival_drafts returned. Call once with the text to get a preview and a code, show the host the message, and call again with the same text and the code only after the host says yes. skip: true records that the host writes this stay's message themselves. Never a door code: keep the placeholder. Nothing is sent to a guest from here: the host pastes the approved message into the booking site.",
+  inputSchema: {
+    type: "object",
+    properties: { stay: { type: "string", maxLength: 60 }, text: { type: "string", maxLength: 2000 }, confirmation: { type: "string", maxLength: 40 }, skip: { type: "boolean" } },
+    required: ["stay"],
+    additionalProperties: false,
+  },
+};
+
 export const GUEST_TOOLS: readonly Record<string, unknown>[] = [GET, SAVE, READ, REPLY];
+/** Arrival messages (#242), behind their own switch. */
+export const ARRIVAL_TOOLS: readonly Record<string, unknown>[] = [ARRIVALS, SAVE_ARRIVAL];
+export const ARRIVAL_TOOL_NAMES: ReadonlySet<string> = new Set(ARRIVAL_TOOLS.map((tool) => tool.name as string));
 export const GUEST_TOOL_NAMES: ReadonlySet<string> = new Set(GUEST_TOOLS.map((tool) => tool.name as string));
 
 /** Answers one guest messages tool. Undefined when the name isn't one of them. */
 export function handleGuestTool(desk: GuestMessagesDesk, name: string, args: unknown): GuestReply | undefined {
-  if (!GUEST_TOOL_NAMES.has(name)) return undefined;
+  if (!GUEST_TOOL_NAMES.has(name) && !ARRIVAL_TOOL_NAMES.has(name)) return undefined;
   const input = args && typeof args === "object" && !Array.isArray(args) ? (args as Record<string, unknown>) : {};
   if (name === "get_guest_facts") return desk.getFacts();
   if (name === "save_guest_facts") return desk.saveFact({ topic: input.topic, text: input.text, skip: input.skip, remove: input.remove, messageId: input.messageId });
   if (name === "read_guest_message") return desk.readMessage({ email: input.email });
+  if (name === "get_arrival_drafts") return desk.arrivalDrafts({ stay: input.stay });
+  if (name === "save_arrival_message") return desk.saveArrival({ stay: input.stay, text: input.text, confirmation: input.confirmation, skip: input.skip });
   return desk.saveReply({ messageId: input.messageId, text: input.text, confirmation: input.confirmation, skip: input.skip });
 }
