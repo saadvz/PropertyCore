@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { CodeValueRefused, type CodeOnDevice, type CodeStatus, type CodeWindow, type DeviceKind, type LockAdapter, type LockDevice, type LockEventKind, type LockWebhookEvent } from "./adapter";
+import { CodeValueRefused, type CodeOnDevice, type CodeStatus, type CodeWindow, type DeviceKind, type LockAdapter, type LockDevice, type LockEventKind, type LockWebhookEvent, type SensorReport } from "./adapter";
 
 /**
  * The lock partner's implementation of the lock adapter (#180): Seam's HTTP API, using access codes.
@@ -98,7 +98,31 @@ const EVENT_KINDS: Record<string, LockEventKind> = {
   // The host or the partner's console removed the account, with its devices and codes: the same fix, a fresh sign-in.
   "connected_account.deleted": "account-disconnected",
   "connected_account.completed_first_sync_after_reconnection": "account-synced",
+  // Sensors connected through the lock partner (#240): a thermostat past its temperature threshold, and a noise sensor.
+  "thermostat.temperature_threshold_exceeded": "sensor-alert",
+  "thermostat.temperature_threshold_no_longer_exceeded": "sensor-clear",
+  "noise_sensor.noise_threshold_triggered": "sensor-alert",
 };
+
+/**
+ * What a sensor event says, from the partner's own fields: `temperature_celsius` with `lower_limit_celsius` and
+ * `upper_limit_celsius` on a thermostat threshold event, and a noise threshold event with no number.
+ */
+function sensorOf(eventType: string, raw: Record<string, unknown>): SensorReport | undefined {
+  const num = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : undefined);
+  if (eventType === "noise_sensor.noise_threshold_triggered") return { reading: "noise" };
+  const celsius = num(raw.temperature_celsius);
+  if (eventType === "thermostat.temperature_threshold_no_longer_exceeded") return { reading: "clear", ...(celsius !== undefined ? { celsius } : {}) };
+  if (eventType !== "thermostat.temperature_threshold_exceeded") return undefined;
+  const lower = num(raw.lower_limit_celsius);
+  const upper = num(raw.upper_limit_celsius);
+  if (celsius !== undefined && lower !== undefined && celsius < lower) return { reading: "too-cold", celsius, limitCelsius: lower };
+  if (celsius !== undefined && upper !== undefined && celsius > upper) return { reading: "too-warm", celsius, limitCelsius: upper };
+  // Past a limit the event doesn't name: a cold house is the costly case, so it's read as too cold.
+  const reading = lower !== undefined || upper === undefined ? "too-cold" : "too-warm";
+  const limit = reading === "too-cold" ? lower : upper;
+  return { reading, ...(celsius !== undefined ? { celsius } : {}), ...(limit !== undefined ? { limitCelsius: limit } : {}) };
+}
 
 function kindOf(eventType: string): LockEventKind {
   const known = EVENT_KINDS[eventType];
@@ -393,6 +417,7 @@ export class SeamLockAdapter implements LockAdapter {
       ...(eventType === "lock.unlocked" && method === "keycode" ? { side: "outside" as const } : {}),
       ...(battery !== undefined ? { battery } : {}),
       ...(str(raw.customer_key) ? { customerKey: str(raw.customer_key)! } : {}),
+      ...(sensorOf(eventType, raw) ? { sensor: sensorOf(eventType, raw)! } : {}),
     };
   }
 }
