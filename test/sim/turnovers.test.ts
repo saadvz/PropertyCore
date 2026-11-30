@@ -209,10 +209,9 @@ describe(`${FULL ? "a quarter" : "three weeks"} of turnovers (#240), simulated`,
     expect(w.timeline.filter((entry) => entry.kind === "text-out" && entry.at > changedAt && entry.text.startsWith(`To ${PEOPLE.Ana}:`))).toEqual([]);
   });
 
-  // A known gap, found by this simulation: Cleaner Core rewrites every cleaning's window with the current cleaner's
-  // name (syncVisitWindows in src/cleaner-core/core.ts), finished cleanings included, so after a change of cleaner
-  // the earlier visits read as the new cleaner's. When that is fixed this test passes: change `it.fails` to `it`.
-  it.fails("keeps the first cleaner's name on their finished visits after the host changes cleaners (#240)", () => {
+  // Found by this simulation: Cleaner Core used to rewrite every cleaning's window with the current cleaner's name,
+  // finished cleanings included. A finished cleaning's window is now left as it was (#240).
+  it("keeps the first cleaner's name on their finished visits after the host changes cleaners (#240)", () => {
     expect(visits.map((visit) => visit.who)).toEqual(STAYS.map((_, index) => cleanerOf(index)));
   });
 
