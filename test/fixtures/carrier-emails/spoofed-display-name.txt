@@ -1,0 +1,9 @@
+From: "mcinfo@ups.com" <ups-alerts@lookalike.test>
+Subject: UPS Update: Package Delivered
+
+Your package has been delivered.
+
+Delivered On: Thursday, 11/19/2026 at 2:14 PM
+Tracking Number: 1Z999AA10123456784
+Ship To:
+TEANECK, NJ, US

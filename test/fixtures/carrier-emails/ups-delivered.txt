@@ -1,0 +1,16 @@
+From: UPS <mcinfo@ups.com>
+Subject: UPS Update: Package Delivered
+
+Your package has been delivered.
+
+Delivered On: Thursday, 11/19/2026 at 2:14 PM
+Left At: Front Door
+
+Shipment Details
+Tracking Number: 1Z999AA10123456784
+Ship To:
+TEANECK, NJ, US
+Shipper: Example Mart
+Reference Number(s): EM-55120
+
+© 2026 United Parcel Service of America, Inc.

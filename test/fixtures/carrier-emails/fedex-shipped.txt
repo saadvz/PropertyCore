@@ -1,0 +1,16 @@
+From: FedEx <TrackingUpdates@fedex.com>
+Subject: Your package is scheduled for delivery Wednesday 11/18/2026
+
+Hi. Your package is scheduled for delivery Wednesday, 11/18/2026 by end of day.
+
+Tracking details
+Tracking ID 123456789012
+From EDISON, NJ, US
+To TEANECK, NJ, US, 07666
+Ship date Mon 11/16/2026 09:32 AM
+Scheduled delivery Wed 11/18/2026 by 8:00 PM
+Shipper Sample Linens Co
+Purchase order 4410
+
+Please do not respond to this message. This email was sent from an unattended mailbox.
+© 2026 Federal Express Corporation.

@@ -1,0 +1,10 @@
+From: Cory Host <cory@example.com>
+Subject: Fwd: UPS Update: Package Delivered
+
+---------- Forwarded message ---------
+From: UPS <mcinfo@ups.com>
+
+Delivered On: Thursday, 11/19/2026 at 2:14 PM
+Tracking Number: 1Z999AA10123456784
+Ship To:
+TEANECK, NJ, US

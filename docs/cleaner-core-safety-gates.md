@@ -99,6 +99,17 @@ Behind the account's Guest codes and Connected locks switches, off by default, a
 | Leases | A lease takes the host's yes. The tenant gets one opt-in text under the account's texting consent, marked sent only once it went (one that couldn't go is tried again on the lock clock), and no code before their own YES; then a single-use link that holds no code, used up only when the code shows. A changed move-out moves the end; STOP or the host's remove takes it off. A tenant's YES is taken only for their own property. | `test/guestCodesDesk.test.ts` ("texts the tenant once for YES, then a single-use link; no code before YES; STOP removes it"; "a changed move-out moves the end, and removing the lease takes the code off"; "doesn't text the tenant before the host's phone is confirmed"), `test/guestCodesHosted.test.ts` ("takes a tenant's YES on the shared line for their own property only"), `test/locksStandingPage.test.ts` ("a tenant's lease page says the code is still going on, keeps the link, then shows it once"; "a lease whose invite couldn't go is sent on the lock clock, not lost as waiting for YES") |
 | Leak checks | Every live guest code is in the leak checks until a day after its window, like every other grant. | `test/guestCodesGrants.test.ts` ("holds the guest code in the leak checks") |
 
+## Carrier emails (#241)
+
+Behind the account's Carrier emails and Package arrivals switches, off by default. A delivered notice counts as tracking, so on connected locks it can start a bring-in code: these gates keep a forged email from doing that. The tests use made-up emails in each carrier's format, a made-up property and 555 numbers.
+
+| Gate | What it holds | Proof |
+| --- | --- | --- |
+| Off means unchanged | Without both switches `read_carrier_email` isn't listed and isn't answered. | `test/carrierEmailsHosted.test.ts` ("isn't listed or answered with Package arrivals alone"; "isn't on with Carrier emails alone: it needs Package arrivals") |
+| Exact senders only | Only the carriers' own addresses are read; a display name that says one, the host's forward, a relayed copy that quotes a forward, or a failed sender check changes nothing. | `test/carrierEmails.test.ts` ("a sender whose display name is a carrier's address"; "the host's forward of a carrier email, and a carrier-looking email that quotes a forward"; "an email from a carrier's address that fails its sender check") |
+| Not the host's own packages | A notice for another ZIP, street or town is refused even if the host says it's this property; one that shows only the town asks the host first. | `test/carrierEmails.test.ts` ("a package going to another address, even when the host says it's this property"; "a package whose email shows only the town, until the host says it's for this property") |
+| No body, no tracking number to the host | The email's body is never kept, and the host's alert and tell lines never hold the tracking number. | `test/carrierEmails.test.ts` ("the stored record never holds the email's body or a tracking number in a host's alert"; "a missed delivery is told to the host once, without the tracking number") |
+
 ## Bring-in codes (#241)
 
 Behind the account's Package arrivals and Connected locks switches, off by default, and only for a property on connected locks. The tests use the in-memory fake lock adapter, 555 numbers, made-up orders and codes made at runtime; none reaches the lock partner, and texts go to an in-memory list.

@@ -303,6 +303,12 @@ Behind each account's switch:
   locks it texts nobody. With Connected locks on and the property on them, `approve_bring_in_code` is listed too,
   and the picked person (the cleaner, a co-host or an assistant who said YES) gets their own bring-in code for the
   window, by one text under the host's `release.packages` choice (ask by default).
+- **Carrier emails (`carrier-emails`, needs `packages`).** `read_carrier_email`, listed with the package tools. The
+  agent passes a UPS, FedEx, USPS or Amazon notice from the host's email; only those carriers' exact sender
+  addresses are read, and a forward, a failed sender check or another address changes nothing. A package for
+  the property is an expected delivery (or updates the Supply Core order whose number it shows), and a delivered
+  notice marks the drop seen by tracking. Kept under `notices` in `packages.json`, never the email's body. Design:
+  `docs/superpowers/specs/2026-11-29-carrier-notices-design.md`.
 - **Expected visits (`oversight`).** `add_expected_visit`, `list_expected_visits`, `cancel_expected_visit`,
   `confirm_expected_visit` and `visit_code_link`, listed when any property runs a flow. The agent saves a visit only after reading it back and the host agreeing.
   `oversight.json` keeps the visits and when each was flagged. A visit with no entry is flagged the same day: 1 hour

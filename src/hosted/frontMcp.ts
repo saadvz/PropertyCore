@@ -29,7 +29,7 @@ import { listedLockFront, LOCK_FRONT_NAMES, lockCall, lockDesk } from "./locks";
 import { listedVisitsFront, VISITS_FRONT_NAMES, visitsCall } from "./visits";
 import { listedStayCheckFront, STAY_CHECK_FRONT_NAMES, stayCheckCall } from "./stayCheck";
 import { CAMERA_FRONT_NAMES, camerasCall, listedCameraFront } from "./cameras";
-import { listedPackageFront, PACKAGE_FRONT_NAMES, packageCall } from "./packages";
+import { carrierEmailProperty, listedPackageFront, PACKAGE_FRONT_NAMES, packageCall } from "./packages";
 import { GUEST_FRONT_NAMES, withRoutedProperty, GUEST_MESSAGES_INSTRUCTION, guestCall, guestMessageProperty, listedGuestFront } from "./guestMessages";
 import { featureOn } from "../features/features";
 import { BOOKING_PLATFORMS_INSTRUCTION } from "../cleaner-core/bookingEmailDesk";
@@ -396,6 +396,12 @@ async function propertyToolCall(h: HostedCleaner, r: HostedRequest, tenant: Tena
     return visitsCall(h, tenant, resolved.property, name, resolved.args);
   }
   if (PACKAGE_FRONT_NAMES.has(name)) {
+    // A carrier email that names no property goes to the one it's for, by its package or its address (#241).
+    if (name === "read_carrier_email" && !namesProperty(args) && tenant.properties.length > 1) {
+      const routed = carrierEmailProperty(h, tenant, args);
+      if ("refusal" in routed) return { text: routed.refusal, isError: true };
+      return packageCall(h, tenant, routed.property, name, (args && typeof args === "object" ? args : {}) as Record<string, unknown>);
+    }
     const resolved = resolveProperty(tenant, args);
     if ("refusal" in resolved) return { text: resolved.refusal, isError: true };
     return packageCall(h, tenant, resolved.property, name, resolved.args);
