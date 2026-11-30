@@ -1,6 +1,7 @@
 import { formatClockTime, formatWeekday, zonedParts } from "../core/timezone";
 import type { BookingHold } from "./gate";
 import type { Trade, VisitAccess } from "./store";
+import { clockText } from "../visits/wording";
 
 /**
  * Every line Fixer Core says in words, one function or constant each, so a design pass can swap them.
@@ -219,9 +220,11 @@ export function rotationQuestion(f: { proName: string }): string {
 export function codeText(f: { proName: string; street: string; code: string; lockLocation?: string; doors?: { door: string; code: string }[]; crewHours?: string }): string {
   // Crew-day codes (#243): the crew's workdays and hours, worded in the #273/#275 wording pass.
   const crew = f.crewHours ? ` It works only on the crew's workdays, ${f.crewHours}.` : "";
-  if (f.doors && f.doors.length > 1) return `Hi ${firstName(f.proName)}, the door codes for ${f.street} are ${doorList(f.doors)}.${crew} Reply DONE with photos when you finish.`;
+  // A crew sends DONE and photos at the end of each workday (#243).
+  const done = f.crewHours ? "Reply DONE with photos at the end of each workday." : "Reply DONE with photos when you finish.";
+  if (f.doors && f.doors.length > 1) return `Hi ${firstName(f.proName)}, the door codes for ${f.street} are ${doorList(f.doors)}.${crew} ${done}`;
   const at = f.lockLocation ? `, at ${f.lockLocation}` : "";
-  return `Hi ${firstName(f.proName)}, the door code for ${f.street} is ${f.code}${at}.${crew} Reply DONE with photos when you finish.`;
+  return `Hi ${firstName(f.proName)}, the door code for ${f.street} is ${f.code}${at}.${crew} ${done}`;
 }
 
 /** "Front door: 1, Side gate: 2" when one door fell back to a backup code. */
@@ -355,6 +358,32 @@ export function blockOpenNews(f: { firstDay: string; lastDay: string; openNights
 export function blockCollisionNews(f: { firstDay: string; lastDay: string; checkIn: string; checkout: string }): string {
   return `A guest booking (${daysLabel(f.checkIn, f.checkout)}) lands inside the repair days ${daysLabel(f.firstDay, f.lastDay)}. Decide whether to move the repairs or the booking.`;
 }
+
+/** To a crew, after their DONE on a workday before the last (#243). */
+export function crewDayDoneAck(f: { next?: string }): string {
+  return f.next ? `Thanks, today is marked done. See you ${dayLabel(f.next)}.` : "Thanks, today is marked done.";
+}
+
+/**
+ * The host's end-of-day note for one crew workday (#243), from its attendance row. Names and times only. With a
+ * connected lock it says who came in and left; without one, what the crew sent.
+ */
+export function crewDayNews(f: { proName: string; day: string; status: "came" | "no-show" | "not-known"; inAt?: string; outAt?: string; doneAt?: string; photos: number; lock: boolean; timeZone: string }): string {
+  const crew = `${f.proName}'s crew`;
+  const day = dayLabel(f.day);
+  if (f.status === "no-show") return `No one from ${crew} came in on ${day}.`;
+  if (f.status === "not-known") return `Nothing came from ${crew} on ${day}: no DONE and no photos.`;
+  const photos = f.photos === 0 ? "no end-of-day photos" : `${f.photos} ${f.photos === 1 ? "photo" : "photos"}`;
+  const clock = (at: string) => clockText(at, f.timeZone);
+  const parts: string[] = [];
+  if (f.inAt) parts.push(`in at ${clock(f.inAt)}`);
+  if (f.outAt) parts.push(`out at ${clock(f.outAt)}`);
+  else if (f.doneAt) parts.push(`DONE at ${clock(f.doneAt)}`);
+  else if (f.inAt) parts.push("no DONE");
+  parts.push(photos);
+  return `${crew[0]!.toUpperCase()}${crew.slice(1)} on ${day}: ${parts.join(", ")}.`;
+}
+
 
 /** The extra sentence on the booking question for an urgent visit the guest agreed to. */
 export const URGENT_AGREED = "It's during the guest's stay, and the guest agreed to this time. ";

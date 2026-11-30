@@ -11,7 +11,9 @@ import { woke } from "../jobs/wakeListeners";
 import { FileRuntimeStore } from "../storage/runtimeStore";
 import { ConfirmationBook } from "../operator/confirmations";
 import { supplyAskOn, supplyAskOnArrival } from "../supply-core/store";
-import { fixerAskOn } from "../fixer-core/store";
+import { fixerAskOn, readFixer } from "../fixer-core/store";
+import { cleaningAroundBlock, latestMoveDay, type BlockDays } from "./repairBlockClean";
+import { repairBlockMoveNote, repairBlockNoRoomNote } from "./cleanerTexts";
 import { messagingKeyword, normalize } from "../intent";
 import { spokenTimes } from "../core/spokenTime";
 import { formatWhen, zonedInstant } from "../hub/calendar";
@@ -2018,6 +2020,7 @@ export class LiveDesk {
     await engine.checkoutRelease();
     this.syncHold();
     this.nudgeCheckout(engine);
+    this.noteRepairBlocks(engine);
     const shown = new Set(this.file.alertsShown ?? []);
     const fresh = [...this.visibleNotes(engine), ...this.newBookingAlert(engine)].filter((note) => !shown.has(note.id));
     this.file.alertsShown = [...shown, ...fresh.map((note) => note.id)];
@@ -2234,6 +2237,52 @@ export class LiveDesk {
       await engine.releaseCleanerTexts();
     }
     this.persist();
+  }
+
+  /**
+   * The repair blocks the host saved in Fixer Core (#243), while Fixer Core is active and on. A fixer.json that can't be
+   * read gives none: it never stops Cleaner Core.
+   */
+  private repairBlocks(): BlockDays[] {
+    try {
+      const fixer = readFixer(this.root);
+      if (!fixer.settings.activatedAt || fixer.offAt) return [];
+      return (fixer.repairBlocks ?? []).map((block) => ({ firstDay: block.firstDay, lastDay: block.lastDay }));
+    } catch {
+      return [];
+    }
+  }
+
+  /** What a repair block means for one cleaning: where it should move, or that there's no room. Nothing for a closed one. */
+  private blockCleaning(job: JobView, blocks: readonly BlockDays[]): ReturnType<typeof cleaningAroundBlock> {
+    if (blocks.length === 0 || job.status === "canceled" || job.status === "done" || job.status === "in_progress") return undefined;
+    return cleaningAroundBlock({ checkoutDate: job.checkoutDate, checkoutAt: job.checkoutAt, nextCheckInDate: job.nextCheckInDate, nextCheckInAt: job.nextCheckInAt, ...(job.movedTo ? { movedDate: job.movedTo.date } : {}) }, blocks, this.place.timeZone ?? "UTC");
+  }
+
+  /**
+   * The turnover clean around a repair block (#243): one host note per cleaning and day, suggesting move_cleaning to
+   * the day after the repairs, once the cleaning can move (it was offered). Or one note that there's no room before
+   * the next guests. Nothing moves and nothing goes to the cleaner here: the move is the host's yes.
+   */
+  private noteRepairBlocks(engine: CleanerCore): void {
+    const blocks = this.repairBlocks();
+    if (blocks.length === 0) return;
+    const zone = this.place.timeZone ?? "UTC";
+    const name = this.place.nickname ?? this.place.address ?? "the property";
+    for (const job of engine.jobs()) {
+      const found = this.blockCleaning(job, blocks);
+      if (!found) continue;
+      const days = { first: this.checkoutDay(found.block.firstDay), last: this.checkoutDay(found.block.lastDay), checkout: this.checkoutDay(job.checkoutDate) };
+      if ("noRoom" in found) {
+        const checkIn = job.nextCheckInAt ? formatWhen(job.nextCheckInAt, zone) : undefined;
+        engine.keepHostNote(`repair-block-no-room:${job.id}:${found.block.firstDay}:${found.block.lastDay}`, repairBlockNoRoomNote({ name, ...days, ...(checkIn ? { checkIn } : {}) }));
+        continue;
+      }
+      const minutes = minutesOfDay(found.move.time);
+      if (engine.moveCheck({ jobId: job.id, date: found.move.date, minutes })) continue;
+      const when = formatWhen(zonedInstant(found.move.date, found.move.time, zone), zone);
+      engine.keepHostNote(`repair-block-move:${job.id}:${found.block.firstDay}:${found.move.date}:${found.move.time}`, repairBlockMoveNote({ name, ...days, when }));
+    }
   }
 
   /**
@@ -4260,6 +4309,7 @@ export class LiveDesk {
   private turns(): Record<string, unknown>[] {
     if (!this.engine) return [];
     const facts = emailFacts(this.root);
+    const blocks = this.repairBlocks();
     return this.engine.jobs().map((job) => ({
       checkoutDate: job.checkoutDate,
       ...(job.checkInDate ? facts.get(`${job.checkInDate}|${job.checkoutDate}`) : {}),
@@ -4272,8 +4322,17 @@ export class LiveDesk {
       status: job.status,
       // Its code went out with no DONE, and a newer cleaning took its place (#323).
       ...(job.setAside ? { setAside: true } : {}),
+      ...this.repairBlockTurn(job, blocks),
       ...(this.held ? { held: true } : {}),
     }));
+  }
+
+  /** A turnover's repair block (#243): the move_cleaning that puts the clean after it, or that there's no room. */
+  private repairBlockTurn(job: JobView, blocks: readonly BlockDays[]): { repairBlock?: Record<string, unknown> } {
+    const found = this.blockCleaning(job, blocks);
+    if (!found) return {};
+    const days = { firstDay: found.block.firstDay, lastDay: found.block.lastDay };
+    return { repairBlock: "noRoom" in found ? { ...days, noRoom: true } : { ...days, moveCleaning: { checkout: job.checkoutDate, date: found.move.date, time: found.move.time } } };
   }
 
   private resume(): void {
@@ -4336,6 +4395,8 @@ export class LiveDesk {
     mkdirSync(dataDir, { recursive: true });
     const engine = openCleanerCore({
       enabled: true,
+      // A cleaning can follow a repair block that starts within its 7 days, however long the block (#243).
+      moveUntil: (checkoutDate) => latestMoveDay(checkoutDate, this.repairBlocks()),
       property: {
         id: file.propertyId,
         address: place.address,

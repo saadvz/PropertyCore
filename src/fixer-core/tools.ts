@@ -403,6 +403,13 @@ export const FIXER_TOOLS: FixerTool[] = [
     input: z.object({ jobId: Id }).strict(),
   },
   {
+    name: "crew_days",
+    title: "A crew's workdays",
+    description:
+      "For a crew job (one with a crew schedule): each workday, with its hours, whether the crew came (status ahead, open, came, no-show or not-known), when they came in and left and what said so, minutes on site, their DONE for the day, and how many end-of-day photos came. Arrival and departure need the account's visit records on. Names and times only. Use it when the host asks how the crew's days went.",
+    input: z.object({ jobId: Id }).strict(),
+  },
+  {
     name: "save_crew_schedule",
     title: "Save a crew's schedule",
     description: `For a job a crew works over several days: the days (firstDay to lastDay, local dates, at most 92 days), the workdays (MON to SUN), the hours (start and end, 24-hour, same day), and days off (skipDays). It answers each workday's window, any day a guest stay touches, and the span to book: record_contact with booked from the first window's start until the last window's end. Only before the job is booked. It takes the host's yes: ${TWO_CALL}`,
@@ -519,6 +526,8 @@ export async function handleFixerTool(desk: FixerDesk, name: string, args: unkno
       return desk.recordGuestAnswer(input);
     case "urgent_timeline":
       return desk.urgentTimeline(input);
+    case "crew_days":
+      return desk.crewDays(input);
     case "save_crew_schedule":
       return desk.saveCrewSchedule(input);
   }

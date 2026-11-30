@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { writeJsonAtomic } from "../storage/atomicWrite";
 import type { Schedule } from "../supply-core/schedule";
 import type { CrewSchedule } from "./crewDays";
+import type { CrewDayDone } from "./crewAttendance";
 import type { RepairBlock } from "./repairBlock";
 import type { GuestAnswer } from "./urgentVisit";
 
@@ -110,6 +111,8 @@ export interface PhotoRef {
   id: string;
   from: "cleaner" | "pro";
   at: string;
+  /** A crew's photo (#243): the workday it came on, so each day's end-of-day photos can be told apart. */
+  day?: string;
 }
 
 export interface Candidate {
@@ -284,6 +287,8 @@ export interface Job {
   standingYes?: { upkeepId: string; at: string };
   /** A crew's workdays and hours on a multi-day job, set before the booking (#243). */
   crew?: CrewSchedule;
+  /** The workdays a crew said DONE to, one each (#243). The job stays booked until the last one's DONE. */
+  crewDays?: CrewDayDone[];
   /** When the guest was asked about a visit during their stay, and each answer, the last one counting (#243). */
   guest?: { asked: string[]; answers: GuestAnswer[] };
   createdAt: string;

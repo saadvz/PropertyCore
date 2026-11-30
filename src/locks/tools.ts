@@ -60,13 +60,13 @@ const SETTINGS = {
 const ADD_STANDING = {
   name: "add_standing_code",
   title: "Give someone a standing code",
-  description: `A standing door code for the host (role owner), a co-owner or a co-host, so their own entries are recorded too. Never for a cleaner or pro: theirs are per visit. When the host asks for their own, it's role owner with the host's name: leave phone out, and their confirmed number on file is used; the question names its last four, so never ask the host to type their number. Property Core makes the code. The host's own code skips the YES: the private link goes to their confirmed number once they say yes here. Anyone else gets one text asking them to reply YES, then a private link that shows the code once. Never ask for or repeat a code. ${TWO_CALL}`,
+  description: `A standing door code for the host (role owner), a co-owner or a co-host, so their own entries are recorded too. With the house manager feature on, also for the host's house manager (role manager) and each person on the manager's crew (role crew): every entry is then logged to them by name, and their codes work only during turnovers (a manager's walk-through is an expected visit with their phone, with its own code). Never for a cleaner or pro from Cleaner Core or Fixer Core: theirs are per visit. When the host asks for their own, it's role owner with the host's name: leave phone out, and their confirmed number on file is used; the question names its last four, so never ask the host to type their number. Property Core makes the code. The host's own code skips the YES: the private link goes to their confirmed number once they say yes here. Anyone else gets one text asking them to reply YES, then a private link that shows the code once. Never ask for or repeat a code. ${TWO_CALL}`,
   inputSchema: {
     type: "object",
     properties: {
       name: { type: "string", minLength: 1, maxLength: 60 },
       phone: { type: "string", maxLength: 30, description: "Their mobile, with country code. Leave out for the host's own code (role owner): the number on file is used." },
-      role: { type: "string", enum: ["owner", "co-owner", "co-host"] },
+      role: { type: "string", enum: ["owner", "co-owner", "co-host", "manager", "crew"], description: "manager and crew only with the house manager feature on." },
       confirmation: CONFIRMATION,
     },
     required: ["name", "role"],

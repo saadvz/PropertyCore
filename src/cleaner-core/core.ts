@@ -321,6 +321,11 @@ export type OfferTrigger =
 
 export interface CleanerCoreOptions {
   enabled: boolean;
+  /**
+   * With no next check-in, the latest day a cleaning may move to (move_cleaning). Unset: 7 days past checkout. The
+   * live desk passes the day after a repair block that starts within them, so the clean can follow the repairs (#243).
+   */
+  moveUntil?: (checkoutDate: string) => string;
   property: { id: string; address: string; timeZone: string; defaultCheckout?: string; defaultCheckIn?: string };
   /** Host who confirms times and receives the schedule text. */
   ownerPhone: string;
@@ -1555,12 +1560,24 @@ class Engine implements CleanerCore {
    * The cleaning the host's times are for: the first open one whose checkout day hasn't passed. An old
    * one left untimed is not the one the host is timing (a real host's times would have gone to it,
    * 24 Nov). Nor is one whose door code already went out: its times can't change any more, as
-   * setJobTimes says, so a new stay checking out the same day gets them (#323). With none upcoming,
-   * the first open one.
+   * setJobTimes says, so a new stay checking out the same day gets them (#323). On one-to-one texts,
+   * the host's times answer the question Cleaner Core asked: once the cleaner has a cleaning's offer,
+   * the next one's checkout question goes to the host, and the answer is for that next one, not the
+   * nearer cleaning whose code hasn't gone out yet. Timing the nearer one left every second
+   * back-to-back turnover unasked and never offered. A nearer one that took the usual times is still
+   * waiting for the host's own, so it comes first. With none upcoming, the first open one.
    */
   private timesJob(): Job | undefined {
     const open = this.ordered().filter((item) => !item.canceled && !item.declined && !item.done && !item.started && !this.pinDelivered(item));
-    return open.find((item) => !this.beforeToday(item.checkoutDate)) ?? open[0];
+    const upcoming = open.filter((item) => !this.beforeToday(item.checkoutDate));
+    return upcoming.find((item) => item.usualTimes || this.timesAsked(item)) ?? upcoming[0] ?? open[0];
+  }
+
+  /** True when the host was asked for a time this cleaning still doesn't have. */
+  private timesAsked(job: Job): boolean {
+    if (!this.latestFact(job.id, "checkout")) return this.delivery(this.hostCheckoutId(job)) !== undefined;
+    if (job.nextCheckInDate && !this.latestFact(job.id, "checkin")) return this.delivery(this.hostCheckInId(job)) !== undefined;
+    return false;
   }
 
   async setOpenTimes(input: { checkout: number; checkIn: number }): Promise<{ timed: number; sent: CleanerText[] }> {
@@ -2988,7 +3005,7 @@ class Engine implements CleanerCore {
     }
     if (job.nextCheckInDate && !checkin) {
       if (this.groupChat) return null;
-      const id = `host-checkin:${job.id}:${job.nextCheckInDate}:${this.defaultCheckIn}`;
+      const id = this.hostCheckInId(job);
       if (this.delivery(id) === "sent") return null;
       const when = this.clock(job.nextCheckInDate, this.defaultCheckIn);
       return {
@@ -4163,6 +4180,11 @@ class Engine implements CleanerCore {
     return `host-checkout:${job.id}:${job.checkoutDate}:${this.defaultCheckout}`;
   }
 
+  /** The host's check-in question's outbox id. It is stored, so it must stay the same. */
+  private hostCheckInId(job: Job): string {
+    return `host-checkin:${job.id}:${job.nextCheckInDate}:${this.defaultCheckIn}`;
+  }
+
   private pinDelivered(job: Job): boolean {
     const key = this.pinKey(job);
     return Boolean(key && this.delivery(key) === "sent");
@@ -4330,7 +4352,7 @@ class Engine implements CleanerCore {
     if (job.nextCheckInDate) {
       const checkin = this.latestFact(job.id, "checkin")?.minutes ?? this.defaultCheckIn;
       if (start > Date.parse(zonedInstant(job.nextCheckInDate, hm(checkin), zone)) - MOVE_CHECK_IN_LEAD_MS) return "into-check-in";
-    } else if (date > addCalendarDays(job.checkoutDate, MOVE_MAX_DAYS)) return "too-far";
+    } else if (date > (this.options.moveUntil?.(job.checkoutDate) ?? addCalendarDays(job.checkoutDate, MOVE_MAX_DAYS))) return "too-far";
     if (checkNow && start <= this.now().getTime()) return "past";
     return undefined;
   }
@@ -4468,6 +4490,8 @@ class Engine implements CleanerCore {
           if (last !== undefined && last !== "cancelled" && log.append({ type: "visit-cancelled", id: `cancel:${visit}:${at}`, at, visit })) this.visitWindowSigs.set(visit, "cancelled");
           continue;
         }
+        // A finished cleaning's window is history: a later change of cleaner or of the usual times doesn't rewrite it (#240).
+        if (job.done && last !== undefined && last !== "cancelled") continue;
         const window = this.visitWindowOf(job);
         if (!window) continue;
         const sig = windowSig(window);

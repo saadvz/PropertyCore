@@ -1,6 +1,7 @@
 import type { DoorAccess, GrantFlow, GrantNote } from "../hub/doorAccess";
 import { visitLogFor } from "../visits/store";
 import type { LockAdapter, LockWebhookEvent } from "./adapter";
+import { sensorNotes } from "../manager/sensors";
 import { lockLines, recordLockEvent } from "./eventLog";
 import type { DoorLocksFile } from "./settings";
 
@@ -81,7 +82,7 @@ export interface InboundResult {
  * Applies one verified event to the property. `adapter` makes a fresh connect link when the lock
  * account was disconnected. Returns the notes for the host, each with a stable id.
  */
-export async function applyLockEvent(door: DoorAccess, adapter: LockAdapter, event: LockWebhookEvent, now: Date, timeZone?: string): Promise<InboundResult> {
+export async function applyLockEvent(door: DoorAccess, adapter: LockAdapter, event: LockWebhookEvent, now: Date, timeZone?: string, options: { sensorAlerts?: boolean } = {}): Promise<InboundResult> {
   const file = door.locks();
   const device = event.deviceId ? file.devices.find((item) => item.id === event.deviceId) : undefined;
   const ref = event.codeId ? door.grants().grantOf(event.codeId) : undefined;
@@ -191,6 +192,14 @@ export async function applyLockEvent(door: DoorAccess, adapter: LockAdapter, eve
     }
     case "account-connected": {
       notes.push(...markReconnected(file));
+      break;
+    }
+    case "sensor-alert":
+    case "sensor-clear": {
+      // A sensor's line is always kept; the host hears about it only with the account's house manager switch on (#240).
+      if (!options.sensorAlerts || !stored || device?.kind === "lock") break;
+      const line = visitLogFor(door.root).read().find((item) => item.id === event.id);
+      if (line?.type === "sensor") notes.push(...sensorNotes(door.root, line, now));
       break;
     }
     default:

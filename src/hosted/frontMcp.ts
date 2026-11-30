@@ -24,6 +24,7 @@ import { accountState, accountTools, addProperty, flowOff, resolveProperty, with
 import { listedChooseSupplies, listedSupplyFront, SUPPLY_FRONT_NAMES, suppliesLine, supplyCall, supplyDesk } from "./supplies";
 import { HOURS_FRONT_NAMES, hoursCall, listedHoursFront } from "./hours";
 import { listedOversightFront, OVERSIGHT_FRONT_NAMES, oversightCall } from "./oversight";
+import { listedManagerFront, MANAGER_FRONT_NAMES, managerCall } from "./manager";
 import { listedLockFront, LOCK_FRONT_NAMES, lockCall, lockDesk } from "./locks";
 import { listedVisitsFront, VISITS_FRONT_NAMES, visitsCall } from "./visits";
 import { listedStayCheckFront, STAY_CHECK_FRONT_NAMES, stayCheckCall } from "./stayCheck";
@@ -274,6 +275,7 @@ async function propertyToolList(h: HostedCleaner, r: HostedRequest, tenant: Tena
     tools.push(...listedStayCheckFront(h, tenant).map((tool) => withPropertyArg(tool, required)));
     tools.push(...listedCameraFront(h, tenant).map((tool) => withPropertyArg(tool, required)));
     tools.push(...listedOversightFront(h, tenant).map((tool) => withPropertyArg(tool, required)));
+    tools.push(...listedManagerFront(h, tenant).map((tool) => withPropertyArg(tool, required)));
     tools.push(...listedVisitsFront(h, tenant).map((tool) => withPropertyArg(tool, required)));
   }
   if (has("supplies")) tools.push(...listedPackageFront(h, tenant).map((tool) => withPropertyArg(tool, required)));
@@ -382,6 +384,11 @@ async function propertyToolCall(h: HostedCleaner, r: HostedRequest, tenant: Tena
     const resolved = resolveProperty(tenant, args);
     if ("refusal" in resolved) return { text: resolved.refusal, isError: true };
     return oversightCall(h, tenant, resolved.property, name, resolved.args);
+  }
+  if (MANAGER_FRONT_NAMES.has(name)) {
+    const resolved = resolveProperty(tenant, args);
+    if ("refusal" in resolved) return { text: resolved.refusal, isError: true };
+    return managerCall(h, tenant, resolved.property, name, resolved.args);
   }
   if (VISITS_FRONT_NAMES.has(name)) {
     const resolved = resolveProperty(tenant, args);
@@ -641,6 +648,7 @@ function listedFeatureTools(h: HostedCleaner, tenant: Tenant): Set<string> {
     ...listedHoursFront(h, tenant),
     ...listedStayCheckFront(h, tenant),
     ...listedOversightFront(h, tenant),
+    ...listedManagerFront(h, tenant),
     ...listedVisitsFront(h, tenant),
     ...listedPackageFront(h, tenant),
     ...listedGuestFront(h, tenant),

@@ -36,6 +36,9 @@ export const ROW_KINDS = [
   "approve-booking-email",
   "save-upkeep",
   "setup",
+  // A house manager and their crew (#240), each entry on their own code, and an urgent visit to an empty house.
+  "manager-visit",
+  "urgent-visit",
 ] as const;
 
 export type RowKind = (typeof ROW_KINDS)[number];
@@ -46,11 +49,16 @@ export type RowKind = (typeof ROW_KINDS)[number];
  */
 export const V1_ROW_KINDS: ReadonlySet<RowKind> = new Set<RowKind>(ROW_KINDS.slice(0, ROW_KINDS.indexOf("approve-text")));
 
-/** Which set of row kinds a month is built with: 1 before #18, 2 since. Saved on each month the host confirms. */
-export const ROW_KIND_SET = 2;
+/** The row kinds before #240's manager rows. A month confirmed with set 2 is built with these alone. */
+export const V2_ROW_KINDS: ReadonlySet<RowKind> = new Set<RowKind>(ROW_KINDS.slice(0, ROW_KINDS.indexOf("setup") + 1));
+
+/** Which set of row kinds a month is built with: 1 before #18, 2 before #240, 3 since. Saved on each month the host confirms. */
+export const ROW_KIND_SET = 3;
 
 export function rowKindsFor(set: number | undefined): ReadonlySet<RowKind> | undefined {
-  return set === undefined || set < 2 ? V1_ROW_KINDS : undefined;
+  if (set === undefined || set < 2) return V1_ROW_KINDS;
+  if (set < 3) return V2_ROW_KINDS;
+  return undefined;
 }
 
 export function isRowKind(value: unknown): value is RowKind {
@@ -92,6 +100,8 @@ export const DEFAULT_CODES: readonly ActivityCode[] = [
   { code: "ACC-2", group: "Locks and access", activity: "Expected visits" },
   { code: "REP-4", group: "Repairs and upkeep", activity: "Upkeep schedule" },
   { code: "SET-1", group: "Setup", activity: "Setup and onboarding" },
+  { code: "MGR-1", group: "House manager", activity: "Manager or crew on site" },
+  { code: "MGR-2", group: "House manager", activity: "Urgent visit to an empty house" },
 ];
 
 export const DEFAULT_KIND_CODES: Readonly<Record<RowKind, string>> = {
@@ -125,4 +135,6 @@ export const DEFAULT_KIND_CODES: Readonly<Record<RowKind, string>> = {
   "expected-visit": "ACC-2",
   "save-upkeep": "REP-4",
   setup: "SET-1",
+  "manager-visit": "MGR-1",
+  "urgent-visit": "MGR-2",
 };

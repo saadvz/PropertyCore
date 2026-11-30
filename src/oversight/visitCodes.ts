@@ -72,7 +72,7 @@ export function wantedVisitCodes(file: OversightFile, input: WantedVisitInput): 
       continue;
     }
     if (Date.parse(window.until) <= input.now.getTime()) continue;
-    wanted.push({ jobId: visit.id, person: visit.phone, window, label: visit.who, who: { role: "visitor" } });
+    wanted.push({ jobId: visit.id, person: visit.phone, window, label: visit.who, who: { role: "visitor", visitId: visit.id } });
   }
   return { wanted, duringStay };
 }
