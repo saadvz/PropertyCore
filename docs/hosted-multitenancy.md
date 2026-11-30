@@ -317,6 +317,19 @@ Behind each account's switch:
   `confirmedVia` makes that one visit's code, through a STOP too, with no code text: `visit_code_link` gives the
   host a single-use page at `/oversight/visit-code/` under the property's path with the visitor's own code to read
   to them. A visit with a phone and no yes gets one host note 2 hours before its code's window.
+- **House manager (`manager`, #240).** `turnover_checks`, `turnover_standard`, `urgent_visit` and
+  `list_urgent_visits`, listed when any property runs a flow. With it on, `add_standing_code` also takes the roles
+  `manager` and `crew`: each person gets their own standing code, live only from an hour before each cleaning to its
+  end (the same digits moved, never a shared code). Every unlock on one of those codes is that person's, from the
+  unlock to the next lock from outside, and goes in the manager's own hours log (`MGR-1`). `turnover_checks` checks
+  each turnover against the host's standard, `manager.json`'s `standard`, or a made-up one until the host saves
+  theirs (two calls); a turnover closes on the crew's exit after DONE, or when its window ends. With Connected locks
+  on and the property on them, a thermostat or noise sensor at the lock partner can be kept with `save_locks`'
+  `sensors`: past its limit, the line goes in the visit log and the host hears it once through `check_now`; when
+  nobody is staying, with the quick way to send someone local in. `urgent_visit` (two calls, needs Expected visits
+  on too) saves an expected visit the host arranged, from now for 2 hours, with that person's own code, put on the
+  lock at once; their entry goes in their own helper log (`MGR-2`). Off, none of this is listed, sensor events are
+  dropped, and standing codes take only owner, co-owner and co-host.
 - **Booking platforms (`booking-platforms`).** `save_sources` takes `bookingEmails` (Airbnb, Vrbo, Booking.com,
   the host's own site or Other, with each sender) and `shareSamples`; `get_state` and `check_now` return
   `bookingEmails` and `waitingBookings`; `read_booking_email` takes `extracted` and `email.authentication`; and the
