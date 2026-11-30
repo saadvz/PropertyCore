@@ -39,12 +39,26 @@ export interface BookingEmailRecord {
   outcome: BookingEmailOutcome;
   /** The host said yes to this booking's extracted fields (#263). Only then does a non-Airbnb email count. */
   hostConfirmed?: boolean;
+  /** Property Core's own reader for this platform read it (#263, 29 Nov: Vrbo's instant bookings). Then a non-Airbnb email counts without the host's yes. */
+  readBy?: "vrbo";
   /** The email's sender check, when the agent passed its Authentication-Results (#263). Never the header itself. */
   auth?: AuthVerdict;
 }
 
 /** Who vouched for a stay's dates and times: Property Core's own reader, or the host's yes to the agent's reading (#263). */
 export type VouchedBy = "reader" | "host";
+
+/**
+ * Who vouched for an email's booking, or none when it must not count: Airbnb's email by its reader, Vrbo's
+ * instant booking by its reader (#263), and any other platform's only with the host's yes.
+ */
+export function vouchedFor(record: Pick<BookingEmailRecord, "parsed" | "hostConfirmed" | "readBy">): VouchedBy | undefined {
+  if (record.hostConfirmed === true) return "host";
+  const platform = record.parsed?.platform ?? "airbnb";
+  if (platform === "airbnb") return "reader";
+  if (platform === "vrbo" && record.readBy === "vrbo") return "reader";
+  return undefined;
+}
 
 /** The latest of one booking, by confirmation code, as the emails tell it. */
 export interface EmailBooking {
@@ -169,9 +183,8 @@ export function rebuildBookings(records: readonly BookingEmailRecord[]): Map<str
     const parsed = item.parsed;
     if (!parsed || !COUNTED.has(item.outcome)) continue;
     const platform = parsed.platform ?? "airbnb";
-    // Only Airbnb has its own reader so far; any other platform counts only with the host's yes.
-    if (platform !== "airbnb" && item.hostConfirmed !== true) continue;
-    const vouchedBy: VouchedBy = item.hostConfirmed === true ? "host" : "reader";
+    const vouchedBy = vouchedFor(item);
+    if (!vouchedBy) continue;
     const key = bookingKey(parsed);
     const code = parsed.confirmationCode;
     if (platform !== "airbnb" && !code && parsed.kind === "changed") {

@@ -164,6 +164,7 @@ const NOT_ON: Record<Exclude<FeatureState, { on: true }>["why"], string> = {
   "emergency-off": "off for every account: FEATURES_OFF names it",
   "no-credentials": "off: the service doesn't have its credentials",
   "needs-locks": "off until Connected locks is on for this account",
+  "needs-platforms": "off until Booking platforms is on for this account",
   "needs-visits": "off until Visit records is on for this account",
   "needs-cameras": "off until Cameras is on for this account",
 };

@@ -9,7 +9,7 @@ import { cameraTokenKey } from "../cameras/accounts";
  * Background-only recording isn't here: the visit log is always written, because it only records and sends nothing.
  */
 
-export const FEATURES = ["visits", "hours", "stay-check", "guest-messages", "packages", "oversight", "booking-platforms", "locks", "guest-codes", "cameras", "bots", "manager", "outdoor", "invoices"] as const;
+export const FEATURES = ["visits", "hours", "stay-check", "guest-messages", "packages", "oversight", "booking-platforms", "vrbo-reader", "locks", "guest-codes", "cameras", "bots", "manager", "outdoor", "invoices"] as const;
 
 export type Feature = (typeof FEATURES)[number];
 
@@ -22,6 +22,10 @@ export const FEATURE_INFO: Record<Feature, { title: string; covers: string }> = 
   packages: { title: "Package arrivals", covers: "The package tools, and bring-in codes on connected locks." },
   oversight: { title: "Expected visits", covers: "The expected visit tools." },
   "booking-platforms": { title: "Booking platforms", covers: "Booking emails from Vrbo, Booking.com, the host's own site and others, and the setup question." },
+  "vrbo-reader": {
+    title: "Vrbo reader",
+    covers: "Vrbo's instant-booking emails go on the cleanings without the host's yes, read by Property Core's own Vrbo reader. Every other Vrbo email still waits for the host's yes. Needs Booking platforms on for this account.",
+  },
   locks: { title: "Connected locks", covers: "The lock tools, the lock partner's events, and per-visit codes. Needs SEAM_API_KEY and SEAM_WEBHOOK_SECRET on the service." },
   "guest-codes": { title: "Guest codes", covers: "Each stay's own code and leases. Needs Connected locks on for this account." },
   cameras: { title: "Cameras", covers: "The Ring camera connection and its tools. Needs CAMERA_TOKEN_KEY and the three RING_* secrets on the service." },
@@ -90,7 +94,7 @@ export function camerasConfigured(env: NodeJS.ProcessEnv): boolean {
   return Boolean(cameraTokenKey(env)) && set(env.RING_CLIENT_ID) && set(env.RING_CLIENT_SECRET) && set(env.RING_WEBHOOK_SECRET);
 }
 
-export type FeatureState = { on: true } | { on: false; why: "no-account" | "switch-off" | "emergency-off" | "no-credentials" | "needs-locks" | "needs-visits" | "needs-cameras" };
+export type FeatureState = { on: true } | { on: false; why: "no-account" | "switch-off" | "emergency-off" | "no-credentials" | "needs-locks" | "needs-platforms" | "needs-visits" | "needs-cameras" };
 
 /** Whether a feature is on for an account, and if not, why. `featureOn` is this, as a yes or no. */
 export function featureState(account: FeatureAccount | undefined, feature: Feature, env: NodeJS.ProcessEnv): FeatureState {
@@ -100,6 +104,7 @@ export function featureState(account: FeatureAccount | undefined, feature: Featu
   if (feature === "cameras" && !camerasConfigured(env)) return { on: false, why: "no-credentials" };
   if (account.features?.[feature]?.on !== true) return { on: false, why: "switch-off" };
   if (feature === "guest-codes" && !featureOn(account, "locks", env)) return { on: false, why: "needs-locks" };
+  if (feature === "vrbo-reader" && !featureOn(account, "booking-platforms", env)) return { on: false, why: "needs-platforms" };
   // Outdoor visits and invoice checks read visit records; an outdoor visit is checked on the cameras (#239).
   if ((feature === "outdoor" || feature === "invoices") && !featureOn(account, "visits", env)) return { on: false, why: "needs-visits" };
   if (feature === "outdoor" && !featureOn(account, "cameras", env)) return { on: false, why: "needs-cameras" };
@@ -109,7 +114,7 @@ export function featureState(account: FeatureAccount | undefined, feature: Featu
 /**
  * The one rule: a feature is on for an account only when its own switch is on (off by default), the service's
  * FEATURES_OFF doesn't name it, and, for locks and cameras, the service has their credentials. Guest codes also need
- * connected locks on for the same account; invoice checks need visit records, and outdoor visits need visit records
+ * connected locks on for the same account; the Vrbo reader needs Booking platforms; invoice checks need visit records, and outdoor visits need visit records
  * and cameras. One account's switch never reaches another's.
  */
 export function featureOn(account: FeatureAccount | undefined, feature: Feature, env: NodeJS.ProcessEnv): boolean {

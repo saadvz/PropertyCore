@@ -294,7 +294,10 @@ take bookings on Vrbo, add its calendar link."
 
 ## Not in this version
 
-- Vrbo and Booking.com readers. They wait on real samples.
+- Vrbo and Booking.com readers. They wait on real samples. (29 Nov: a Vrbo
+  reader for instant bookings is built, behind its own switch, and Booking.com's
+  new-booking subject is checked against the agent's fields. See
+  [the readers design](2026-11-29-vrbo-bookingcom-readers-design.md).)
 - Guest messages from other platforms (#242 stays Airbnb-only).
 - Any booking-software connection (#239, on hold).
 

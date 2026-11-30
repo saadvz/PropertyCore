@@ -67,6 +67,11 @@ describe("matching a sender", () => {
     expect(sourceFor(sources, "My Place <bookings@example.test>")?.platform).toBe("direct");
   });
 
+  it("matches Vrbo's newer sender for the pre-filled one, never for a sender the host changed", () => {
+    expect(sourceFor(sources, "Vrbo <no-reply@vrbo.com>")?.platform).toBe("vrbo");
+    expect(sourceFor([{ platform: "vrbo", sender: "owner@example.test" }], "Vrbo <no-reply@vrbo.com>")).toBeUndefined();
+  });
+
   it("never matches a guest's relayed Vrbo address or a display name posing as a saved sender", () => {
     expect(sourceFor(sources, "Guest via Vrbo <guest-7x2@messages.homeaway.com>")).toBeUndefined();
     expect(sourceFor(sources, '"bookings@example.test" <someone@else.test>')).toBeUndefined();
@@ -81,7 +86,7 @@ describe("the line for the agent", () => {
   it("names only the chosen platforms and their senders", () => {
     const line = bookingEmailsLine([{ platform: "airbnb" }, { platform: "vrbo", sender: PRESET_SENDERS.vrbo }, { platform: "other", sender: "stays@example.test", name: "Furnished Finder" }]);
     expect(line).toContain("Airbnb");
-    expect(line).toContain("sender@messages.homeaway.com (Vrbo)");
+    expect(line).toContain("sender@messages.homeaway.com or no-reply@vrbo.com (Vrbo)");
     expect(line).toContain("stays@example.test (Furnished Finder)");
     expect(line).not.toContain("Booking.com");
   });

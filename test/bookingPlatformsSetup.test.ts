@@ -56,7 +56,7 @@ describe("with the account's booking platforms on", () => {
     const turnsBefore = ok(await live.getTurns()).turns;
     ok(await live.saveSources({ bookingEmails: [{ platform: "vrbo" }], shareSamples: true }, PIN_KEY));
     expect(ok(await live.getTurns()).turns).toEqual(turnsBefore);
-    expect(String(ok(await live.getState()).bookingEmails)).toContain("sender@messages.homeaway.com (Vrbo)");
+    expect(String(ok(await live.getState()).bookingEmails)).toContain("sender@messages.homeaway.com or no-reply@vrbo.com (Vrbo)");
     expect(refused(await live.saveSources({ bookingEmails: [{ platform: "direct", sender: "not an address" }] }, PIN_KEY)).error).toContain("isn't an email address");
   });
 

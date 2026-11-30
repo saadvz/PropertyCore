@@ -335,7 +335,12 @@ Behind each account's switch:
   `bookingEmails` and `waitingBookings`; `read_booking_email` takes `extracted` and `email.authentication`; and the
   setup asks where the host takes bookings. An email from any platform but Airbnb is read only from its saved
   sender, and changes nothing until the host says yes to that booking. An email whose sender check fails changes
+  nothing. A guest's inquiry or message from Vrbo's or Booking.com's booking sender changes nothing and asks
   nothing. Off, every property reads Airbnb's emails only, exactly as before.
+- **Vrbo reader (`vrbo-reader`).** Needs Booking platforms on. Vrbo's instant-booking emails are read by Property
+  Core's own reader and go on the cleanings without the host's yes, once the host has said the Vrbo listing is
+  this property. Every other Vrbo email still waits on the host's yes. Off, Vrbo works exactly as under Booking
+  platforms.
 - **Connected locks (`locks`).** Needs `SEAM_API_KEY` and `SEAM_WEBHOOK_SECRET` on the service. `get_locks`,
   `connect_lock`, `save_locks`, `lock_settings` and the standing code tools, listed when a property runs Cleaner
   Core or Fixer Core, and `POST /webhooks/seam` takes the partner's events for the account. A property switches to
