@@ -9,7 +9,7 @@ import { join } from "node:path";
  * file yet.
  */
 
-export const ALERT_KINDS = ["oversight", "stay-night", "packages", "camera-health"] as const;
+export const ALERT_KINDS = ["oversight", "stay-night", "packages", "camera-health", "arrival"] as const;
 export type AlertKind = (typeof ALERT_KINDS)[number];
 
 /** The routines an alert can go to: the account's one Alerts routine, or on a team the Property Core bot's or the Supply Core bot's. */
