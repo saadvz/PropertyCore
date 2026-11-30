@@ -107,7 +107,7 @@ export async function handleLockWebhook(h: HostedCleaner, r: HostedRequest): Pro
     const hub = hubFor(ctx.root, { now: () => h.now() });
     const door = hub.doorAccess(ctx.env);
     try {
-      const result = await applyLockEvent(door, adapter, event, h.now(), hub.property().timeZone);
+      const result = await applyLockEvent(door, adapter, event, h.now(), hub.property().timeZone, { sensorAlerts: featureOn(h.registry.get(owner.tenant.id) ?? owner.tenant, "manager", h.baseEnv()) });
       for (const note of result.notes) await tellLockNote(h, owner, note);
     } catch {
       h.log(`A lock event for ${owner.tenant.id}/${owner.property.id} couldn't be applied.`);
@@ -279,6 +279,7 @@ export function lockDesk(h: HostedCleaner, tenant: Tenant, property: Property): 
       return origin ? `${origin}${propertyBasePath(tenant.id, fresh().property)}` : undefined;
     },
     cleaningOn: () => fresh().property.flows.cleaning.on,
+    managerOn: () => featureOn(fresh().account, "manager", h.baseEnv()),
     hostPhone: async () => (await cleaningDesk(h, fresh().account, fresh().property)?.confirmedHostPhone()) ?? undefined,
     // A standing code that couldn't go on the lock is one host note, through the same alerts path as every lock note (#277).
     tell: async (notes) => {
