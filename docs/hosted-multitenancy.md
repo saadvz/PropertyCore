@@ -294,6 +294,14 @@ Behind each account's switch:
   them, and the agent drafts a reply from only those. `guest-facts.json`, `guest-messages.jsonl` (append-only,
   door codes removed) and `guest-approvals.json` are in the property's folder. Nothing reaches a guest from
   Property Core: the host pastes each approved reply into Airbnb.
+- **Auto-send guest replies (`guest-auto-replies`, #336).** Needs Guest messages on. `guest_auto_replies`, listed
+  when any property runs a flow, and the auto-send instruction on connect. Each property's host turns it on for the
+  topics they pick, with their code; off by default and off again at once. `read_guest_message` then says, in
+  `autoSend`, whether a reply may go out without the host's yes, and why not; `save_guest_reply` with `auto: true`
+  checks it again, checks the reply says only what the saved facts and the stay say, and logs it as `reply-auto`.
+  Property Core still sends nothing: the host's agent sends the text as its reply to Airbnb's own email and tells
+  the host. `guest-auto-replies.json` is in the property's folder. See
+  [the design](superpowers/specs/2026-11-30-guest-auto-replies-design.md).
 - **Arrival drafts (`arrival-drafts`).** `get_arrival_drafts` and `save_arrival_message`, listed when any property
   runs a flow, and the arrival-drafts instruction on connect. Each upcoming stay (booking emails and calendar stays,
   never a block) gets an arrival message drafted from the house facts and house rules in the host's words, with the
