@@ -15,6 +15,7 @@ npm test                    # the simulations also run with the rest of the suit
 | [crewCode](crewCode.test.ts) | a week | A crew's code across three workdays, and each day's attendance (#243). |
 | [stayNights](stayNights.test.ts) | four weeks | 22 nights through the nightly stay check, measured against a made-up host review (#239). |
 | [turnovers](turnovers.test.ts) | a quarter | 26 turnovers, each logged to a named cleaner with time on site (#240). |
+| [guestAutoReplies](guestAutoReplies.test.ts) | a month | 25 guest messages through December with auto-send off, on for three topics, partly off and back on: 7 replies go out on their own, every other one waits for the host with its reason (#336). |
 
 The quarter takes over a minute, so `npm test` runs its first three weeks and `npm run simulate` runs all of it
 (`SIM_FULL=1`).

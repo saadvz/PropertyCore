@@ -79,6 +79,17 @@ const TOPIC_WORDS: Readonly<Record<Exclude<GuestFactTopic, "other">, RegExp>> = 
   area: /\b(restaurants?|grocery|groceries|coffee|beach|things to do|nearby|eat)\b/i,
 };
 
+/** The topics a piece of text touches by keyword ("other" never: it matches on shared words). */
+export function topicsIn(text: string): Exclude<GuestFactTopic, "other">[] {
+  return (Object.keys(TOPIC_WORDS) as Exclude<GuestFactTopic, "other">[]).filter((topic) => TOPIC_WORDS[topic].test(text));
+}
+
+/** True when the two texts share a content word (4 letters or more, common words left out). */
+export function sharesWord(a: string, b: string): boolean {
+  const words = contentWords(a);
+  return [...contentWords(b)].some((word) => words.has(word));
+}
+
 const STOP = new Set(["that", "this", "with", "have", "what", "when", "where", "there", "will", "your", "from", "about", "would", "could", "should", "they", "them", "here", "just", "also", "thanks", "thank", "please", "there's", "it's"]);
 
 function contentWords(text: string): Set<string> {
@@ -109,7 +120,7 @@ export interface FactMatch<T extends FactText = GuestFact> {
  * rules, and one rule on its own when they share a word, like "Two cars max" for "can we bring two cars?".
  */
 export function matchFacts<T extends FactText>(message: string, facts: readonly T[]): FactMatch<T> {
-  const touched = (Object.keys(TOPIC_WORDS) as Exclude<GuestFactTopic, "other">[]).filter((topic) => TOPIC_WORDS[topic].test(message));
+  const touched = topicsIn(message);
   const words = contentWords(message);
   const shares = (fact: T) => [...contentWords(fact.text)].some((word) => words.has(word));
   const matched = facts.filter((fact) => (fact.topic === "other" ? shares(fact) : touched.includes(fact.topic) || (fact.topic === "rules" && shares(fact))));

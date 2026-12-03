@@ -97,6 +97,44 @@ describe("guest messages on the shared service", () => {
     }
   });
 
+  it("lists guest_auto_replies only with the auto-send switch on, which needs guest messages too", SLOW, async () => {
+    for (const [features, listed] of [[["guest-messages"], false], [["guest-auto-replies"], false], [["guest-messages", "guest-auto-replies"], true]] as [Feature[], boolean][]) {
+      const { m, token, properties } = await account(features);
+      const property = properties[0]!.property;
+      expect((await m.toolNames(PATH, token)).includes("guest_auto_replies")).toBe(listed);
+      const status = await m.toolAt(PATH, token, "guest_auto_replies", { property: property.id });
+      expect(status.isError).toBe(!listed);
+      if (listed) expect(status.structured).toMatchObject({ on: false, topics: [] });
+      const init = JSON.stringify(await m.rpcAt(PATH, token, "initialize", { protocolVersion: "2025-06-18" }));
+      expect(init.includes("guest_auto_replies turns that on")).toBe(listed);
+      open?.close();
+      open = undefined;
+      closeHostedApps();
+    }
+  });
+
+  it("sends a wifi answer on its own once the host turns it on, and keeps a question on a topic that isn't on for the host", SLOW, async () => {
+    const { m, token, properties } = await account(["guest-messages", "guest-auto-replies"]);
+    const [{ property, root }] = properties as [(typeof properties)[number]];
+    const at = (name: string, args: Record<string, unknown>) => m.toolAt(PATH, token, name, { property: property.id, ...args });
+    expect((await at("save_guest_facts", { topic: "wifi", text: "Network HarborGuest, password sunny2024." })).isError).toBe(false);
+    expect((await at("save_guest_facts", { topic: "parking", text: "Driveway, left side." })).isError).toBe(false);
+    const asked = await at("guest_auto_replies", { on: true, topics: ["wifi"] });
+    const code = (asked.structured!.confirmation as { code: string }).code;
+    expect((await at("guest_auto_replies", { on: true, topics: ["wifi"], confirmation: code })).structured).toMatchObject({ on: true, topics: ["wifi"] });
+    // On the fixture hub's Oct 20 to 25 stay.
+    const fixture = sampleMessage("wifi-parking");
+    const wifi = { ...fixture, subject: fixture.subject.replace("Oct 18 - 22", "Oct 20 - 25"), body: fixture.body.replace("HMXK4Q2Z9R", "HMSCRATCH1") };
+    const one = await at("read_guest_message", { email: { ...wifi, messageId: "<wifi-only@example.test>", body: wifi.body.replace("What's the wifi password, and where do we park?", "What's the wifi password?") } });
+    expect(one.structured?.autoSend, JSON.stringify(one.structured)).toEqual({ ok: true, topics: ["wifi"] });
+    const sentOut = await at("save_guest_reply", { messageId: one.structured!.messageId, text: "The wifi is HarborGuest, password sunny2024.", auto: true, certain: true });
+    expect(sentOut.isError).toBe(false);
+    expect(sentOut.structured).toMatchObject({ autoApproved: true, topics: ["wifi"] });
+    const both = await at("read_guest_message", { email: wifi });
+    expect(both.structured?.autoSend).toEqual({ ok: false, why: "it's about parking, which the host hasn't let go out on its own" });
+    expect(readGuestMessages(root).map((record) => record.event)).toEqual(["taken", "reply-auto", "taken"]);
+  });
+
   it("initialize carries the guest line only with the account's switch on", SLOW, async () => {
     const off = await account([]);
     const before = await off.m.rpcAt(PATH, off.token, "initialize", { protocolVersion: "2025-06-18" });
